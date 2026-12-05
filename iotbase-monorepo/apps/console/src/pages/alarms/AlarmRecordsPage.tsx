@@ -263,7 +263,7 @@ export function AlarmRecordsPage() {
                 className="input h-8 w-[220px] pl-8"
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="搜索内容或设备名称"
+                placeholder="搜索内容 / 设备名称 / DeviceId"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">

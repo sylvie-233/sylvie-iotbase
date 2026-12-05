@@ -258,9 +258,11 @@ function recordFilters(filters: {
     params.push(filters.devicePk);
   }
   if (filters.keyword) {
-    clauses.push("(content LIKE ? ESCAPE '\\\\' OR device_name LIKE ? ESCAPE '\\\\')");
+    clauses.push(
+      "(content LIKE ? ESCAPE '\\\\' OR device_name LIKE ? ESCAPE '\\\\' OR device_id LIKE ? ESCAPE '\\\\')",
+    );
     const like = `%${escapeLike(filters.keyword)}%`;
-    params.push(like, like);
+    params.push(like, like, like);
   }
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }

@@ -10,6 +10,7 @@
 | Monorepo | pnpm 10 + Turborepo |
 | API | Hono + `@hono/zod-openapi` + mysql2 + mqtt.js + ioredis + pino |
 | 管理控制台 | React 18 + Vite + React Router + Tailwind CSS v4 + SWR + Zustand + ECharts |
+| 设备模拟器 | Next.js 15 App Router + React + Tailwind CSS v4 + mqtt.js（WebSocket）+ Zustand + Motion |
 | 元数据库 | MySQL 8 |
 | 缓存 / 指标 | Redis 7 |
 | MQTT 接入 | EMQX 5（HTTP 认证 / ACL 回调） |
@@ -28,7 +29,8 @@ sylvie-iotbase/
 ├── iotbase-monorepo/
 │   ├── apps/
 │   │   ├── api/               # Hono API：业务接口 + MQTT 消费 + 规则引擎
-│   │   └── console/           # 管理控制台（设备 / 物模型 / 告警 / 大盘）
+│   │   ├── console/           # 管理控制台（设备 / 物模型 / 告警 / 大盘）
+│   │   └── emulator/          # Web 设备模拟器 Device Studio（Next.js）
 │   └── packages/
 │       ├── types/             # 共享类型、枚举、DTO
 │       ├── db/                # MySQL 连接与 schema
@@ -56,13 +58,23 @@ pnpm install
 # 3. 初始化数据库结构与种子数据
 pnpm db:init
 
-# 4. 启动 API 与控制台
-pnpm dev            # API http://localhost:3000 · 控制台 http://localhost:3001
+# 4. 启动 API、控制台与设备模拟器
+pnpm dev            # API :3000 · 控制台 :3001 · 设备模拟器 :3002
 ```
 
 API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localhost:18083>（admin / public）。
 
 默认管理员账号：`admin / Admin@123456`（首次登录后请在用户菜单中修改密码）。
+
+## 设备模拟器（Device Studio）
+
+浏览器里的虚拟设备工作室：模拟电灯、风扇、空调与温湿度传感器，以真实的一机一密凭证通过 MQTT（WebSocket）接入平台，完成「属性上报 → 影子 → 指令下发 → 回执」的完整闭环，无需真实硬件。
+
+1. 打开 <http://localhost:3002>，点击「添加虚拟设备」，使用控制台账号登录（API 经 Next 代理，无需额外 CORS 配置）。
+2. 选择预设模板：自动创建「模拟·」产品、写入物模型并注册设备；也可选择已有产品按物模型自动匹配控制界面。
+3. 设备每 5 秒上报属性，卡片/面板上的操作会即时生效并上报；在控制台设备详情下发服务调用或属性设置，回到模拟器即可看到指令闪烁、状态变化与回执消息。
+
+设置里可调整 MQTT WebSocket 地址（默认 `ws://localhost:8083/mqtt`）与上报间隔；设备凭证仅保存在本机浏览器。
 
 ## 设备联调
 
@@ -86,6 +98,7 @@ node scripts/simulate-device.mjs <productKey> <deviceId> <deviceSecret>
 - [x] M5 指令下发与影子同步
 - [x] M6 告警规则与告警台账
 - [x] M7 监控大盘、系统配置与开放 API
+- [x] M8 Web 设备模拟器（Device Studio）
 
 ## 开放 API
 

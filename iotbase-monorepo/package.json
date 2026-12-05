@@ -13,6 +13,7 @@
     "dev": "turbo run dev",
     "dev:api": "pnpm --filter @iotbase/api dev",
     "dev:console": "pnpm --filter @iotbase/console dev",
+    "dev:emulator": "pnpm --filter @iotbase/emulator dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",

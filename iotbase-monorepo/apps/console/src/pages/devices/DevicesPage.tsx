@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
-import { Cpu, Plus, Search, Upload } from 'lucide-react';
+import { Cpu, ExternalLink, Plus, Search, Upload } from 'lucide-react';
 import type {
   BatchDeviceResult,
   DeviceCredential,
@@ -224,6 +224,15 @@ export function DevicesPage() {
         </div>
         {canCreate && (
           <div className="flex items-center gap-2">
+            <a
+              className="btn btn-ghost"
+              href="http://localhost:3002"
+              target="_blank"
+              rel="noreferrer"
+            >
+              设备模拟器
+              <ExternalLink size={13} className="text-slate-400" />
+            </a>
             <button className="btn btn-ghost" onClick={() => setBatchOpen(true)}>
               <Upload size={14} />
               批量注册

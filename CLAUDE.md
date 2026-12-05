@@ -4,7 +4,7 @@
 
 ## 仓库定位
 
-「Sylvie IoTBase」物联网基础开发平台：`docs/` 为功能清单与设计参考，`scripts/` 为本地中间件编排，`iotbase-monorepo/` 为 pnpm + Turbo 工作区（Hono API + React 管理控制台）。按功能模块逐步建设，对标阿里云 IoT / 华为云 IoT / ThingsBoard / JetLinks 的企业基线。
+「Sylvie IoTBase」物联网基础开发平台：`docs/` 为功能清单与设计参考，`scripts/` 为本地中间件编排，`iotbase-monorepo/` 为 pnpm + Turbo 工作区（Hono API + React 管理控制台 + Next.js 设备模拟器）。按功能模块逐步建设，对标阿里云 IoT / 华为云 IoT / ThingsBoard / JetLinks 的企业基线。
 
 ## 架构与数据流
 
@@ -31,6 +31,7 @@
 | `scripts/emqx/emqx.conf` | EMQX 5 认证（HTTP 密码认证）与 ACL（HTTP 授权）配置 |
 | `iotbase-monorepo/apps/api` | Hono API。分层：`routes/` 用 `@hono/zod-openapi` 声明接口 → `controllers/` → `services/` → `sql/` 参数化 SQL。`mqtt/` 为接入与发布，`tsdb/` 为 TDengine 访问，`jobs/` 为定时任务 |
 | `iotbase-monorepo/apps/console` | React + Vite 管理控制台，Tailwind v4 + SWR + Zustand + ECharts |
+| `iotbase-monorepo/apps/emulator` | Next.js 15 设备模拟器 Device Studio：预设设备模板、MQTT WebSocket 引擎、可视化控制面板，`/api` 经 rewrites 代理到 API |
 | `packages/types` | 共享类型、枚举、DTO |
 | `packages/db` | Drizzle schema（仅类型映射）+ mysql2 连接池 + 参数化查询封装 |
 | `packages/cache` | Redis / 内存双后端缓存、限流计数 |
@@ -46,12 +47,13 @@ pwsh ./manage.ps1 up          # 启动中间件
 cd iotbase-monorepo
 pnpm install                  # npmmirror 镜像
 pnpm db:init                  # 执行 scripts/init/*.sql（幂等）
-pnpm dev                      # api:3000 · console:3001
+pnpm dev                      # api:3000 · console:3001 · emulator:3002
 ```
 
 - EMQX Dashboard：<http://localhost:18083>（admin / public）
 - TDengine REST：<http://localhost:6041>（root / taosdata）
 - API 文档：<http://localhost:3000/api/docs>
+- 设备模拟器：<http://localhost:3002>
 
 ## 实现约定
 
@@ -127,6 +129,15 @@ pnpm dev                      # api:3000 · console:3001
 - 消息指标由 `metrics.service` 写入 Redis 三级桶：日（`metrics:msg:day:*`）、小时（`metrics:msg:hour:*`，26h）、分钟（`metrics:msg:min:*`，180s）；`REDIS_ENABLED=false` 时退化为进程内存。
 - 系统参数 `sys_config`（键值 JSON）：种子含平台名称、时区、Broker 地址、消息保留天数、离线判定分钟、遥测默认区间；API `GET/PUT /api/system/configs`，权限点 `system:manage`，值以 JSON 读写。
 - OpenAPI 文档 `/api/docs`（Scalar），JSON `/api/openapi.json`；新增路由后无需额外维护文档。外部系统通过 `/api/auth/login` 获取 JWT 调用开放接口。
+
+## 设备模拟器（apps/emulator）
+
+- Next.js 15 App Router + Tailwind v4 + Zustand（persist，`skipHydration` 后手动 rehydrate）+ Motion；端口 3002。`next.config.ts` 将 `/api/*` rewrites 到 `API_BASE_URL`（默认 127.0.0.1:3000），因此浏览器不需要 CORS 配置。
+- 浏览器通过 **MQTT over WebSocket** 直连 EMQX 8083 端口（`ws://localhost:8083/mqtt`，设置里可改），使用与真实设备相同的一机一密凭证（clientId=deviceId / username=productKey / password=secret），EMQX 认证/ACL 回调照常生效。
+- 预设：`src/lib/presets.ts` 定义电灯 / 风扇 / 空调 / 传感器四类模板（物模型 + 默认状态 + 上报/指令行为），添加设备时自动创建「模拟·」开头的产品并写入物模型；已有产品按属性标识符猜测类型（brightness / speed / target_temperature / humidity），否则为通用设备（按物模型动态生成控制项）。
+- 引擎 `src/lib/engine.ts`：每台设备一个 mqtt client，断线自动重连；周期上报 `property/post`，处理 `property/set` 与 `service/{id}/call` 并发布对应 reply（code 0/200）；本地操作经 `setLocal` 防抖补报；日志与计数写回 store（每设备最多 80 条）。
+- 状态与凭证仅存本机 `localStorage`（`iotbase_emulator_v1`），秘密值不要依赖它做生产安全；移除本机模拟不会删除平台设备。
+- 视觉规范：暗色「工作室」主题（`#060a10` 底 + 琥珀 `#f2b455` / 青 `#5fd0c3` / 冰蓝 `#63b3ff` / 紫 `#a48cff`），CSS/SVG 设备艺术（灯泡发光、风扇随档位变速、空调气流、传感器双环仪表），卡片弹簧入场与指令闪烁动效。
 
 ## Git 工作流
 

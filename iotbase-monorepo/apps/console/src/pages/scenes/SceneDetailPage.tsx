@@ -12,6 +12,7 @@ import {
   Activity,
   AirVent,
   ArrowLeft,
+  BellRing,
   Cpu,
   Download,
   Fan,
@@ -28,6 +29,7 @@ import type {
   DeviceStatus,
   LatestTelemetryItem,
   Paginated,
+  SceneAlarmItem,
   SceneDetail,
   SceneDrawing,
   SceneInput,
@@ -48,6 +50,16 @@ const statusMeta: Record<
   offline: { label: '离线', dot: 'bg-slate-400', ring: 'border-slate-400', badge: 'slate' },
   inactive: { label: '未激活', dot: 'bg-amber-500', ring: 'border-amber-500', badge: 'amber' },
   disabled: { label: '已停用', dot: 'bg-coral-500', ring: 'border-coral-500', badge: 'coral' },
+};
+
+const alarmMeta: Record<
+  SceneAlarmItem['level'],
+  { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate'; dot: string }
+> = {
+  critical: { label: '紧急', tone: 'coral', dot: 'bg-coral-500' },
+  major: { label: '重要', tone: 'amber', dot: 'bg-amber-500' },
+  minor: { label: '一般', tone: 'blue', dot: 'bg-ink-700' },
+  info: { label: '提示', tone: 'slate', dot: 'bg-slate-400' },
 };
 
 function clampPercent(value: number): number {
@@ -81,6 +93,12 @@ export function SceneDetailPage() {
     { refreshInterval: 60_000 },
   );
 
+  const { data: sceneAlarms } = useSWR<SceneAlarmItem[]>(
+    Number.isFinite(scenePk) ? `/scenes/${scenePk}/alarms` : null,
+    fetcher,
+    { refreshInterval: 10_000 },
+  );
+
   const [mode, setMode] = useState<'edit' | 'view'>(canManage ? 'edit' : 'view');
   const [layout, setLayout] = useState<SceneLayoutDevice[]>([]);
   const [selectedPk, setSelectedPk] = useState<number | null>(null);
@@ -107,6 +125,18 @@ export function SceneDetailPage() {
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const dirty = layoutDirty || bgDirty || drawingDirty || metaDirty;
+
+  // 离开页面前提示未保存的绘制/布局修改，避免误操作丢失
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
 
   const { data: latest } = useSWR<{ items: LatestTelemetryItem[]; updatedAt: string | null }>(
     selectedPk ? `/devices/${selectedPk}/telemetry/latest` : null,
@@ -133,7 +163,21 @@ export function SceneDetailPage() {
   // 绘制数据同步：有未保存修改时不覆盖
   useEffect(() => {
     if (!scene || drawingDirty) return;
-    setDrawing(scene.drawing ?? { walls: [], rooms: [] });
+    // 兼容 API 返回值可能是字符串或缺少数组字段的情况，保证 rooms/walls 始终可用
+    let source: unknown = scene.drawing;
+    for (let attempt = 0; attempt < 2 && typeof source === 'string'; attempt += 1) {
+      try {
+        source = JSON.parse(source);
+      } catch {
+        source = null;
+      }
+    }
+    const candidate =
+      source && typeof source === 'object' ? (source as Partial<SceneDrawing>) : {};
+    setDrawing({
+      walls: Array.isArray(candidate.walls) ? candidate.walls : [],
+      rooms: Array.isArray(candidate.rooms) ? candidate.rooms : [],
+    });
   }, [scene, drawingDirty]);
 
   // 布局同步：有未保存修改时不覆盖
@@ -158,6 +202,15 @@ export function SceneDetailPage() {
     () => new Map((scene?.devices ?? []).map((device) => [device.devicePk, device])),
     [scene],
   );
+  const alarmMap = useMemo(() => {
+    const map = new Map<number, SceneAlarmItem[]>();
+    for (const alarm of sceneAlarms ?? []) {
+      const list = map.get(alarm.devicePk) ?? [];
+      list.push(alarm);
+      map.set(alarm.devicePk, list);
+    }
+    return map;
+  }, [sceneAlarms]);
 
   function metaFor(devicePk: number) {
     const sceneDevice = sceneDeviceMap.get(devicePk);
@@ -173,6 +226,7 @@ export function SceneDetailPage() {
   }
 
   const selectedMeta = selectedPk ? metaFor(selectedPk) : null;
+  const selectedAlarms = selectedPk ? alarmMap.get(selectedPk) ?? [] : [];
   const selectedLayout = layout.find((item) => item.devicePk === selectedPk) ?? null;
   const selectedRoom = drawing.rooms.find((room) => room.id === selectedDrawingId);
   const selectedWall = drawing.walls.find((wall) => wall.id === selectedDrawingId);
@@ -647,8 +701,6 @@ export function SceneDetailPage() {
     );
   }
 
-  const dirty = layoutDirty || bgDirty || drawingDirty || metaDirty;
-
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -705,7 +757,12 @@ export function SceneDetailPage() {
                 <ImagePlus size={14} />
                 {uploading ? '处理中…' : '上传平面图'}
               </button>
-              <button className="btn btn-primary" onClick={() => void handleSave()} disabled={saving}>
+              <button
+                className="btn btn-primary"
+                onClick={() => void handleSave()}
+                disabled={saving || !dirty}
+                title={dirty ? undefined : '没有未保存的修改'}
+              >
                 <Save size={14} />
                 {saving ? '保存中…' : '保存场景'}
               </button>
@@ -858,6 +915,16 @@ export function SceneDetailPage() {
                     {statusMeta[status].label} {statusCounts[status] ?? 0}
                   </span>
                 ))}
+                {(sceneAlarms?.length ?? 0) > 0 && (
+                  <Link
+                    to="/alarms?status=active"
+                    className="flex items-center gap-1 rounded-xs bg-coral-100/40 px-1.5 py-0.5 text-coral-600 hover:underline"
+                    title="查看未清除告警"
+                  >
+                    <BellRing size={11} />
+                    告警 {sceneAlarms?.length}
+                  </Link>
+                )}
               </div>
             </div>
             <div className="overflow-auto p-3">
@@ -1043,6 +1110,8 @@ export function SceneDetailPage() {
                   const Icon = deviceIcon(meta.deviceName, meta.productName);
                   const status = statusMeta[meta.status];
                   const label = item.label || meta.deviceName;
+                  const alarms = alarmMap.get(item.devicePk) ?? [];
+                  const worst = alarms[0];
                   return (
                     <button
                       key={item.devicePk}
@@ -1061,16 +1130,31 @@ export function SceneDetailPage() {
                         setSelectedDrawingId(null);
                         setSelectedPk(item.devicePk);
                       }}
-                      title={`${meta.deviceName} · ${status.label}`}
+                      title={`${meta.deviceName} · ${status.label}${
+                        worst ? ` · ${alarmMeta[worst.level].label}告警 ${alarms.length}` : ''
+                      }`}
                     >
                       <span
                         className={clsx(
-                          'flex h-8 w-8 items-center justify-center rounded-full border-2 bg-white shadow-md transition-transform',
+                          'relative flex h-8 w-8 items-center justify-center rounded-full border-2 bg-white shadow-md transition-transform',
                           status.ring,
                           selectedPk === item.devicePk && 'scale-110 ring-2 ring-teal-200',
                         )}
                       >
+                        {worst && (
+                          <span className="pointer-events-none absolute -inset-1 rounded-full border-2 border-coral-500/70" />
+                        )}
                         <Icon size={15} className="text-ink-900" />
+                        {alarms.length > 0 && (
+                          <span
+                            className={clsx(
+                              'absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-white px-1 text-[9px] font-semibold leading-none text-white shadow',
+                              alarmMeta[worst!.level].dot,
+                            )}
+                          >
+                            {alarms.length}
+                          </span>
+                        )}
                       </span>
                       <span className="max-w-[120px] truncate rounded-[2px] bg-ink-950/70 px-1.5 py-0.5 text-[10px] text-white">
                         {label}
@@ -1174,6 +1258,41 @@ export function SceneDetailPage() {
                   </dd>
                 </div>
               </dl>
+
+              {selectedAlarms.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="flex items-center gap-1">
+                      <BellRing size={11} className="text-coral-600" />
+                      未清除告警
+                    </span>
+                    <Link
+                      to={`/alarms?status=active&keyword=${encodeURIComponent(
+                        selectedMeta.deviceId,
+                      )}`}
+                      className="text-teal-700 hover:underline"
+                    >
+                      查看全部
+                    </Link>
+                  </div>
+                  {selectedAlarms.slice(0, 3).map((alarm) => (
+                    <div
+                      key={alarm.id}
+                      className="rounded-xs border border-coral-100 bg-coral-100/20 px-2 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge tone={alarmMeta[alarm.level].tone}>
+                          {alarmMeta[alarm.level].label}
+                        </Badge>
+                        <span className="text-[10px] text-slate-400">{alarm.lastAt}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-600">
+                        {alarm.content}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {latest && latest.items.length > 0 && (
                 <div>

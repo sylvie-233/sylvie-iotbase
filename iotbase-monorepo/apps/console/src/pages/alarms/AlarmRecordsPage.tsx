@@ -34,8 +34,8 @@ export function AlarmRecordsPage() {
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState(searchParams.get('status') ?? '');
   const [level, setLevel] = useState(searchParams.get('level') ?? '');
-  const [searchInput, setSearchInput] = useState('');
-  const [keyword, setKeyword] = useState('');
+  const [searchInput, setSearchInput] = useState(searchParams.get('keyword') ?? '');
+  const [keyword, setKeyword] = useState(searchParams.get('keyword') ?? '');
   const [expanded, setExpanded] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const [actionTarget, setActionTarget] = useState<{

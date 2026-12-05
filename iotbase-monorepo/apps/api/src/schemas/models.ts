@@ -131,6 +131,7 @@ export const deviceGroupSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   deviceCount: z.number(),
+  drawing: z.any().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -427,9 +428,17 @@ export const sceneDeviceSchema = z.object({
   icon: z.string().nullable(),
 });
 
+export const sceneAlarmSchema = z.object({
+  id: z.number(),
+  devicePk: z.number(),
+  level: z.enum(['critical', 'major', 'minor', 'info']),
+  status: z.enum(['active', 'acknowledged']),
+  content: z.string(),
+  lastAt: z.string(),
+});
+
 export const sceneDetailSchema = sceneListItemSchema.extend({
   backgroundData: z.string().nullable(),
   backgroundName: z.string().nullable(),
-  drawing: z.any().nullable(),
   devices: z.array(sceneDeviceSchema),
 });

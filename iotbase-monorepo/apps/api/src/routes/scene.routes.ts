@@ -8,7 +8,7 @@ import {
   sceneLayoutSchema,
   sceneUpdateSchema,
 } from '../schemas/scene.schema.js';
-import { sceneDetailSchema, sceneListItemSchema } from '../schemas/models.js';
+import { sceneAlarmSchema, sceneDetailSchema, sceneListItemSchema } from '../schemas/models.js';
 import { sceneService } from '../services/scene.service.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
 
@@ -103,6 +103,42 @@ const deleteRoute = createRoute({
   },
 });
 
+const alarmsRoute = createRoute({
+  method: 'get',
+  path: '/api/scenes/{id}/alarms',
+  tags: ['数字孪生'],
+  summary: '场景内设备的未清除告警（平面图告警叠加）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.SCENE_VIEW)] as const,
+  request: { params: sceneIdParamSchema },
+  responses: {
+    200: {
+      description: '未清除告警列表',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.array(sceneAlarmSchema)) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const duplicateRoute = createRoute({
+  method: 'post',
+  path: '/api/scenes/{id}/duplicate',
+  tags: ['数字孪生'],
+  summary: '复制场景（含平面图/绘制数据/设备位置）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.SCENE_MANAGE)] as const,
+  request: { params: sceneIdParamSchema },
+  responses: {
+    200: {
+      description: '复制后的场景',
+      content: { 'application/json': { schema: apiResponseSchema(sceneDetailSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
 const layoutRoute = createRoute({
   method: 'put',
   path: '/api/scenes/{id}/layout',
@@ -153,6 +189,19 @@ export function registerSceneRoutes(app: App): void {
     const { id } = c.req.valid('param');
     await sceneService.remove(Number(id));
     return c.json(okBody(null, '场景已删除'), 200);
+  });
+
+  app.openapi(alarmsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const alarms = await sceneService.listActiveAlarms(Number(id));
+    return c.json(okBody(alarms), 200);
+  });
+
+  app.openapi(duplicateRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const operator = c.get('user');
+    const scene = await sceneService.duplicate(Number(id), operator.id);
+    return c.json(okBody(scene, '场景已复制'), 200);
   });
 
   app.openapi(layoutRoute, async (c) => {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
-import { Cpu, Map, Plus, Trash2 } from 'lucide-react';
+import { Copy, Cpu, Map, Plus, Search, Trash2 } from 'lucide-react';
 import type { SceneDetail, SceneListItem } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
@@ -22,6 +22,8 @@ export function ScenesPage() {
   const [creating, setCreating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SceneListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [search, setSearch] = useState('');
+  const [duplicating, setDuplicating] = useState<number | null>(null);
 
   async function handleCreate(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -59,7 +61,29 @@ export function ScenesPage() {
     }
   }
 
+  async function handleDuplicate(scene: SceneListItem): Promise<void> {
+    setDuplicating(scene.id);
+    try {
+      const copy = await apiRequest<SceneDetail>(`/scenes/${scene.id}/duplicate`, {
+        method: 'POST',
+      });
+      toast('场景已复制');
+      void mutate();
+      navigate(`/scenes/${copy.id}`);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : '复制失败', 'error');
+    } finally {
+      setDuplicating(null);
+    }
+  }
+
   const scenes = data ?? [];
+  const keyword = search.trim().toLowerCase();
+  const filtered = keyword
+    ? scenes.filter((scene) =>
+        `${scene.name} ${scene.description ?? ''}`.toLowerCase().includes(keyword),
+      )
+    : scenes;
 
   return (
     <div className="space-y-4">
@@ -73,12 +97,28 @@ export function ScenesPage() {
             上传房间/厂区平面图，拖拽设备到平面图上，实时查看设备状态与遥测。支持保存多个场景。
           </p>
         </div>
-        {canManage && (
-          <button className="btn btn-primary" onClick={() => setCreateOpen(true)}>
-            <Plus size={14} />
-            新建场景
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {scenes.length > 0 && (
+            <div className="relative">
+              <Search
+                size={13}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                className="input h-9 w-[200px] pl-8 text-[12px]"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="搜索场景名称 / 描述"
+              />
+            </div>
+          )}
+          {canManage && (
+            <button className="btn btn-primary" onClick={() => setCreateOpen(true)}>
+              <Plus size={14} />
+              新建场景
+            </button>
+          )}
+        </div>
       </div>
 
       {error ? (
@@ -108,9 +148,13 @@ export function ScenesPage() {
             }
           />
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="panel px-4 py-12 text-center text-[13px] text-slate-400">
+          没有匹配「{search.trim()}」的场景，试试其他关键词。
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {scenes.map((scene) => (
+          {filtered.map((scene) => (
             <section key={scene.id} className="panel overflow-hidden">
               <Link to={`/scenes/${scene.id}`} className="block">
                 <div
@@ -129,18 +173,75 @@ export function ScenesPage() {
                         }
                   }
                 >
-                  {!scene.thumbnailData && (
-                    <div className="flex flex-col items-center gap-2 text-slate-400">
-                      <Map size={26} />
-                      <span className="text-[11px]">未上传平面图</span>
-                    </div>
-                  )}
+                  {!scene.thumbnailData &&
+                    (scene.drawing &&
+                    (scene.drawing.walls.length > 0 || scene.drawing.rooms.length > 0) ? (
+                      <svg
+                        viewBox="0 0 100 100"
+                        className="absolute inset-0 h-full w-full p-6"
+                        preserveAspectRatio="xMidYMid meet"
+                        aria-hidden="true"
+                      >
+                        {scene.drawing.rooms.map((room) => (
+                          <g key={room.id}>
+                            <rect
+                              x={room.x}
+                              y={room.y}
+                              width={room.width}
+                              height={room.height}
+                              rx={0.8}
+                              fill="#d9efed"
+                              fillOpacity={0.75}
+                              stroke="#0e7c7b"
+                              strokeWidth={0.6}
+                              vectorEffect="non-scaling-stroke"
+                            />
+                            {room.label && (
+                              <text
+                                x={room.x + room.width / 2}
+                                y={room.y + room.height / 2}
+                                textAnchor="middle"
+                                dominantBaseline="middle"
+                                fontSize={3}
+                                fill="#0a6463"
+                              >
+                                {room.label}
+                              </text>
+                            )}
+                          </g>
+                        ))}
+                        {scene.drawing.walls.map((wall) => (
+                          <line
+                            key={wall.id}
+                            x1={wall.x1}
+                            y1={wall.y1}
+                            x2={wall.x2}
+                            y2={wall.y2}
+                            stroke="#334155"
+                            strokeWidth={1.4}
+                            strokeLinecap="round"
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                      </svg>
+                    ) : (
+                      <div className="flex flex-col items-center gap-2 text-slate-400">
+                        <Map size={26} />
+                        <span className="text-[11px]">未上传平面图</span>
+                      </div>
+                    ))}
                   <span className="absolute left-3 top-3">
                     <Badge tone="teal">
                       <Cpu size={10} />
                       {scene.deviceCount} 台设备
                     </Badge>
                   </span>
+                  {scene.drawing &&
+                    (scene.drawing.walls.length > 0 || scene.drawing.rooms.length > 0) && (
+                      <span className="absolute bottom-3 left-3 rounded-full bg-white/85 px-2 py-0.5 text-[10px] text-slate-500 shadow-sm">
+                        {scene.drawing.rooms.length} 房间 · {scene.drawing.walls.length} 墙体
+                      </span>
+                    )}
                 </div>
               </Link>
               <div className="flex items-start justify-between gap-3 px-4 py-3">
@@ -163,14 +264,25 @@ export function ScenesPage() {
                     打开
                   </Link>
                   {canManage && (
-                    <button
-                      className="rounded-xs p-1.5 text-slate-400 hover:bg-mist-50 hover:text-coral-600"
-                      onClick={() => setDeleteTarget(scene)}
-                      aria-label={`删除场景 ${scene.name}`}
-                      title="删除"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <>
+                      <button
+                        className="rounded-xs p-1.5 text-slate-400 hover:bg-mist-50 hover:text-teal-700 disabled:opacity-50"
+                        onClick={() => void handleDuplicate(scene)}
+                        disabled={duplicating === scene.id}
+                        aria-label={`复制场景 ${scene.name}`}
+                        title="复制场景"
+                      >
+                        <Copy size={14} />
+                      </button>
+                      <button
+                        className="rounded-xs p-1.5 text-slate-400 hover:bg-mist-50 hover:text-coral-600"
+                        onClick={() => setDeleteTarget(scene)}
+                        aria-label={`删除场景 ${scene.name}`}
+                        title="删除"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

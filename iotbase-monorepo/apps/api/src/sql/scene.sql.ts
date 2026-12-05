@@ -15,6 +15,15 @@ export interface SceneRow {
   device_count?: number;
 }
 
+export interface SceneAlarmRow {
+  id: number;
+  device_pk: number;
+  level: string;
+  status: string;
+  content: string;
+  last_at: string;
+}
+
 export interface SceneDeviceRow {
   device_pk: number;
   device_id: string;
@@ -30,7 +39,7 @@ export interface SceneDeviceRow {
 }
 
 const SCENE_LIST_SELECT = `
-  SELECT s.id, s.name, s.description, s.thumbnail_data, s.width, s.height,
+  SELECT s.id, s.name, s.description, s.thumbnail_data, s.drawing_data, s.width, s.height,
          s.created_at, s.updated_at,
          (SELECT COUNT(*) FROM iot_scene_device d WHERE d.scene_id = s.id) AS device_count
   FROM iot_scene s
@@ -39,6 +48,16 @@ const SCENE_LIST_SELECT = `
 export const sqlSelectScenes = (limit = 200): SqlFragment => ({
   sql: `${SCENE_LIST_SELECT} ORDER BY s.updated_at DESC, s.id DESC LIMIT ?`,
   params: [limit],
+});
+
+export const sqlSelectSceneActiveAlarms = (sceneId: number, limit = 200): SqlFragment => ({
+  sql: `SELECT a.id, a.device_pk, a.level, a.status, a.content, a.last_at
+        FROM iot_alarm_record a
+        WHERE a.status IN ('active', 'acknowledged')
+          AND a.device_pk IN (SELECT d.device_pk FROM iot_scene_device d WHERE d.scene_id = ?)
+        ORDER BY FIELD(a.level, 'critical', 'major', 'minor', 'info'), a.last_at DESC
+        LIMIT ?`,
+  params: [sceneId, limit],
 });
 
 export const sqlSelectSceneById = (id: number): SqlFragment => ({

@@ -1,5 +1,6 @@
 import type {
   DeviceStatus,
+  SceneAlarmItem,
   SceneDetail,
   SceneDeviceItem,
   SceneDrawing,
@@ -15,10 +16,12 @@ import {
   sqlInsertScene,
   sqlInsertSceneDevice,
   sqlSelectDeviceIdsExisting,
+  sqlSelectSceneActiveAlarms,
   sqlSelectSceneById,
   sqlSelectSceneDevices,
   sqlSelectScenes,
   sqlUpdateScene,
+  type SceneAlarmRow,
   type SceneDeviceRow,
   type SceneRow,
 } from '../sql/scene.sql.js';
@@ -33,6 +36,7 @@ function toListItem(row: SceneRow): SceneListItem {
     width: row.width,
     height: row.height,
     deviceCount: Number(row.device_count ?? 0) || 0,
+    drawing: normalizeDrawing(row.drawing_data),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -54,6 +58,31 @@ function toDeviceItem(row: SceneDeviceRow): SceneDeviceItem {
   };
 }
 
+
+/** 保留已有绘制数据时统一归一化后再序列化，顺带修复历史二次编码数据 */
+function drawingJson(raw: unknown): string | null {
+  const normalized = normalizeDrawing(raw);
+  return normalized ? JSON.stringify(normalized) : null;
+}
+
+/** 兼容历史数据中可能出现的二次编码，并保证 walls/rooms 始终是数组 */
+function normalizeDrawing(raw: unknown): SceneDrawing | null {
+  let value = raw;
+  for (let attempt = 0; attempt < 2 && typeof value === 'string'; attempt += 1) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const candidate = value as Partial<SceneDrawing>;
+  return {
+    walls: Array.isArray(candidate.walls) ? candidate.walls : [],
+    rooms: Array.isArray(candidate.rooms) ? candidate.rooms : [],
+  };
+}
+
 class SceneService {
   async list(): Promise<SceneListItem[]> {
     const fragment = sqlSelectScenes(200);
@@ -71,9 +100,24 @@ class SceneService {
       deviceCount: devices.length,
       backgroundData: row.background_data,
       backgroundName: row.background_name,
-      drawing: parseJson<SceneDrawing | null>(row.drawing_data, null),
       devices: devices.map(toDeviceItem),
     };
+  }
+
+  /** 场景内设备的未清除告警（按级别、时间排序） */
+  async listActiveAlarms(id: number): Promise<SceneAlarmItem[]> {
+    const row = await db.first<SceneRow>(...toArgs(sqlSelectSceneById(id)));
+    if (!row) throw notFound('场景不存在');
+    const fragment = sqlSelectSceneActiveAlarms(id);
+    const rows = await db.rows<SceneAlarmRow>(fragment.sql, fragment.params);
+    return rows.map((item) => ({
+      id: item.id,
+      devicePk: item.device_pk,
+      level: item.level as SceneAlarmItem['level'],
+      status: item.status as SceneAlarmItem['status'],
+      content: item.content,
+      lastAt: item.last_at,
+    }));
   }
 
   async create(input: SceneInput, operatorId: number): Promise<SceneDetail> {
@@ -116,15 +160,50 @@ class SceneService {
           ? input.drawing
             ? JSON.stringify(input.drawing)
             : null
-          : row.drawing_data
-            ? JSON.stringify(row.drawing_data)
-            : null,
+          : drawingJson(row.drawing_data),
       width: input.width ?? row.width,
       height: input.height ?? row.height,
       at: nowDateTime(),
     });
     await db.execute(fragment.sql, fragment.params);
     return this.get(id);
+  }
+
+  /** 复制场景（含平面图、绘制数据与设备位置） */
+  async duplicate(id: number, operatorId: number): Promise<SceneDetail> {
+    const source = await this.get(id);
+    const at = nowDateTime();
+    const fragment = sqlInsertScene({
+      name: `${source.name} 副本`.slice(0, 64),
+      description: source.description,
+      backgroundData: source.backgroundData,
+      thumbnailData: source.thumbnailData,
+      backgroundName: source.backgroundName,
+      drawingData: source.drawing ? JSON.stringify(source.drawing) : null,
+      width: source.width,
+      height: source.height,
+      createdBy: operatorId,
+      at,
+    });
+    const result = await db.execute(fragment.sql, fragment.params);
+    const newId = result.insertId;
+    if (source.devices.length > 0) {
+      await db.transaction(async (conn) => {
+        for (const device of source.devices) {
+          const insert = sqlInsertSceneDevice({
+            sceneId: newId,
+            devicePk: device.devicePk,
+            x: device.x,
+            y: device.y,
+            label: device.label,
+            icon: device.icon,
+            at,
+          });
+          await conn.query(insert.sql, insert.params);
+        }
+      });
+    }
+    return this.get(newId);
   }
 
   async remove(id: number): Promise<void> {
@@ -186,10 +265,7 @@ class SceneService {
         backgroundData: row.background_data,
         thumbnailData: row.thumbnail_data,
         backgroundName: row.background_name,
-        drawingData:
-          row.drawing_data !== null && row.drawing_data !== undefined
-            ? JSON.stringify(row.drawing_data)
-            : null,
+        drawingData: drawingJson(row.drawing_data),
         width: row.width,
         height: row.height,
         at,

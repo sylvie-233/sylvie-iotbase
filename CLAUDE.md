@@ -151,7 +151,8 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 规则引擎字段：`conditions`（多条件，最多 10 个）、`condition_logic`（AND/OR）、`actions`（动作数组，最多 10 个）、`scope_tags`、`scope_group_id`、`for_seconds`（阈值条件持续秒数）、`hit_count`、`last_triggered_at`。旧规则无 `conditions` 时回退到 `identifier/operator/threshold`；无 `actions` 时默认创建告警。
 - 规则引擎订阅内部事件：属性上报用「最新值状态（内存 + 影子兜底）」评估阈值规则（未命中则清除同规则同设备的未清除告警并重置持续时间）、事件上报按事件标识/级别过滤后以事件参数评估条件、设备离线触发离线规则、设备上线自动清除离线告警。`for_seconds` 使用缓存键 `rule:sustain:{ruleId}:{devicePk}`，每个连续命中周期只执行一次动作。
 - 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、command（`commandService.sendService` / `setPropertyDesired`）；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
-- 规则调试 `POST /api/alarm-rules/{id}/test` 只评估条件与动作预览，无副作用；执行记录 `GET /api/alarm-rules/{id}/executions` 分页返回。
+- 规则调试 `POST /api/alarm-rules/{id}/test` 只评估条件与动作预览，无副作用；执行记录 `GET /api/alarm-rules/{id}/executions` 分页返回；规则详情 `GET /api/alarm-rules/{id}`。
+- 可视化编排：`graph` JSON 保存节点 id/type/position 与连线，仅用于布局；执行仍读取 conditions/actions。控制台 `/alarms/designer` 使用 `@xyflow/react` 画布（触发源 → 条件 → 动作），支持拖拽、节点配置、保存与调试，需 `alarm:manage`。
 - 收敛：同一规则 + 同一设备存在 `active/acknowledged` 告警时只累加 `event_count` 与 `last_at`，不重复建单；告警级别 `critical/major/minor/info`。
 - 静默窗口：告警清除后 `silence_minutes` 分钟内再次触发时重新打开同一条记录（status=active、次数 +1、清空确认/清除信息），不新建记录、不重复推送；0 表示关闭。
 - 生命周期：`active → acknowledged → cleared`（支持人工确认/清除与条件恢复自动清除，`auto_cleared` 标记）；`POST /api/alarms/batch` 批量确认/清除（最多 200 条）。

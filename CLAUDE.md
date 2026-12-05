@@ -159,7 +159,8 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 ## 监控大盘与系统配置
 
-- `GET /api/dashboard/overview`：设备状态分布、产品数、今日/近 24 小时消息量、每分钟消息数与 TPS 估算、告警统计与最近 5 条告警；控制台每 10 秒刷新。
+- `GET /api/dashboard/overview`：设备状态分布、产品数、产品设备排行 Top 5、今日/近 24 小时消息量、每分钟消息数与 TPS 估算、告警统计/近 7 天趋势与最近 5 条告警；控制台保留 60 秒兜底轮询，正常情况下由 SSE 快照驱动。
+- 实时事件流 `GET /api/stream`（SSE，控制台用 fetch 携带 Authorization 头）：推送设备上下线、属性上报（同一设备 2 秒节流）、设备事件、告警变化、指令回执与大盘快照；大盘快照 800ms 去抖 + 15s 周期兜底，事件按权限点过滤。控制台 `useLiveStream` 用全局 SWR `mutate` 触发相关缓存刷新，断线 1s 起指数退避重连（最长 30s）。
 - 消息指标由 `metrics.service` 写入 Redis 三级桶：日（`metrics:msg:day:*`）、小时（`metrics:msg:hour:*`，26h）、分钟（`metrics:msg:min:*`，180s）；`REDIS_ENABLED=false` 时退化为进程内存。
 - 系统参数 `sys_config`（键值 JSON）：种子含平台名称、时区、Broker 地址、消息保留天数、离线判定分钟、遥测默认区间；API `GET/PUT /api/system/configs`，权限点 `system:manage`，值以 JSON 读写。
 - OpenAPI 文档 `/api/docs`（Scalar），JSON `/api/openapi.json`；新增路由后无需额外维护文档。外部系统通过 `/api/auth/login` 获取 JWT 调用开放接口。
@@ -181,6 +182,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - `Modal` 统一焦点管理：打开时聚焦首个输入或 `[data-autofocus]`，Tab 循环、Esc 关闭、关闭后恢复焦点；危险确认弹窗默认聚焦「取消」。
 - 401 由 `lib/api.ts` 清除 Token 并派发 `iotbase:unauthorized`，`AuthProvider` 统一登出，`ProtectedRoute` 跳转登录并记录来源路径。
 - 侧栏与命令面板按权限点过滤；`routePermission()` 定义路由所需权限，`AppLayout` 对无权限 URL 渲染统一 403 页。设备详情使用 `?tab=overview|telemetry|events|commands|shadow|info` 深链。
+- 顶栏显示实时流状态（实时 / 连接中 / 离线）；大盘包含近 7 天告警趋势与产品设备排行。窄屏隐藏设备列表的标签/最近活跃列、告警列表的规则/次数列。
 - 根节点挂 `ErrorBoundary`；Toast 容器 `role=status aria-live=polite`；文档标题随路由更新为「页面 · IoTBase 控制台」。
 
 ## Git 工作流

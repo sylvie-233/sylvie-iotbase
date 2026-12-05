@@ -1,0 +1,70 @@
+# CLAUDE.md
+
+本文件为 Claude 在此代码库中工作时提供指导。
+
+## 仓库定位
+
+「Sylvie IoTBase」物联网基础开发平台：`docs/` 为功能清单与设计参考，`scripts/` 为本地中间件编排，`iotbase-monorepo/` 为 pnpm + Turbo 工作区（Hono API + React 管理控制台）。按功能模块逐步建设，对标阿里云 IoT / 华为云 IoT / ThingsBoard / JetLinks 的企业基线。
+
+## 架构与数据流
+
+```
+设备 --MQTT--> EMQX --(HTTP 认证/ACL 回调)--> API /internal/emqx/*
+                    │
+                    └── 上行 topic ──> API MQTT 消费（ingest）──> TDengine 时序写入
+                                              │                      └── 历史查询 / 聚合
+                                              ├──> MySQL 设备影子 / 在线状态 / 指令日志
+                                              ├──> 规则引擎（阈值 / 事件 / 离线）
+                                              └──> Redis 指标计数（消息 TPS / 在线数）
+管理控制台 (Vite) --REST--> API (Hono) --SQL--> MySQL / TDengine / Redis
+```
+
+- 设备身份：一机一密。`clientId = deviceId`，`username = productKey`，`password = deviceSecret`，EMQX 通过 HTTP 回调调用 API 校验。
+- MQTT Topic 约定见 `packages/mqtt/src/topics.ts`，形如 `iot/{productKey}/{deviceId}/thing/property/post`。
+- 元数据（产品、物模型、设备、用户、告警规则）存 MySQL；遥测与事件存 TDengine；在线状态、影子、指标存 MySQL / Redis。
+
+## 代码结构
+
+| 路径 | 职责 |
+|---|---|
+| `scripts/docker-compose.yml` | MySQL 8 + Redis 7 + EMQX 5 + TDengine 3 编排，`init/` 下 SQL 首次启动自动执行 |
+| `scripts/emqx/emqx.conf` | EMQX 5 认证（HTTP 密码认证）与 ACL（HTTP 授权）配置 |
+| `iotbase-monorepo/apps/api` | Hono API。分层：`routes/` 用 `@hono/zod-openapi` 声明接口 → `controllers/` → `services/` → `sql/` 参数化 SQL。`mqtt/` 为接入与发布，`tsdb/` 为 TDengine 访问，`jobs/` 为定时任务 |
+| `iotbase-monorepo/apps/console` | React + Vite 管理控制台，Tailwind v4 + SWR + Zustand + ECharts |
+| `packages/types` | 共享类型、枚举、DTO |
+| `packages/db` | Drizzle schema（仅类型映射）+ mysql2 连接池 + 参数化查询封装 |
+| `packages/cache` | Redis / 内存双后端缓存、限流计数 |
+| `packages/mqtt` | mqtt.js 客户端封装、Topic 约定与通配订阅 |
+| `packages/tsdb` | TDengine REST 客户端（建库建表、写入、查询） |
+| `packages/logger` | pino 日志，模块子日志 |
+| `packages/utils` | ID / 密钥生成、分页、时间、脱敏等纯函数 |
+
+## 本地开发
+
+```powershell
+pwsh ./manage.ps1 up          # 启动中间件
+cd iotbase-monorepo
+pnpm install                  # npmmirror 镜像
+pnpm db:init                  # 执行 scripts/init/*.sql（幂等）
+pnpm dev                      # api:3000 · console:3001
+```
+
+- EMQX Dashboard：<http://localhost:18083>（admin / public）
+- TDengine REST：<http://localhost:6041>（root / taosdata）
+- API 文档：<http://localhost:3000/api/docs>
+
+## 实现约定
+
+- 所有 HTTP 接口统一返回 `{ code, message, data }`，成功 `code=200`；分页统一 `{ list, total, page, pageSize, totalPages }`。
+- OpenAPI 由 `@hono/zod-openapi` 的 `createRoute` 声明自动生成，不手写 spec。
+- 数据库访问使用参数化 SQL，语句集中在 `apps/api/src/sql/*.sql.ts`，返回 `{ sql, params }`。
+- 日志统一使用 `@iotbase/logger`，不直接用 `console.*`（启动期配置校验除外）。
+- 时间统一北京时间；MySQL 存 `DATETIME`，TDengine 写入 ISO/本地时间字符串。
+- 设备密钥只在创建设备时明文返回一次，落库存哈希；重置密钥同样只返回一次。
+- 遥测数据只进 TDengine；MySQL 只保留设备最新值 / 影子的轻量快照，避免双写全量历史。
+- 前端登录态存 `localStorage`（`iotbase_token`），请求带 `Authorization: Bearer`。
+- 管理端页面：深色侧边栏 + 浅色内容区，主色电光青 `#0e9f9f` / 深蓝 `#0b1f33`，风格参考 ThingsBoard / JetLinks。
+
+## Git 工作流
+
+直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

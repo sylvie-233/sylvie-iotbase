@@ -1,0 +1,69 @@
+import 'dotenv/config';
+
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function envBool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(raw.toLowerCase());
+}
+
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+const jwtSecret = process.env.JWT_SECRET ?? 'iotbase-dev-secret-change-me';
+
+if (nodeEnv === 'production' && jwtSecret === 'iotbase-dev-secret-change-me') {
+  throw new Error('生产环境必须配置 JWT_SECRET');
+}
+
+export const env = {
+  nodeEnv,
+  isProduction: nodeEnv === 'production',
+  port: envInt('API_PORT', 3000),
+  logLevel: process.env.LOG_LEVEL ?? 'info',
+  corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:3001',
+
+  jwt: {
+    secret: jwtSecret,
+    expiresIn: process.env.JWT_EXPIRES_IN ?? '12h',
+  },
+
+  db: {
+    host: process.env.DB_HOST ?? '127.0.0.1',
+    port: envInt('DB_PORT', 3306),
+    user: process.env.DB_USER ?? 'root',
+    password: process.env.DB_PASSWORD ?? 'iotbase123',
+    database: process.env.DB_NAME ?? 'iotbase',
+    connectionLimit: envInt('DB_POOL_SIZE', 10),
+  },
+
+  redis: {
+    enabled: envBool('REDIS_ENABLED', true),
+    host: process.env.REDIS_HOST ?? '127.0.0.1',
+    port: envInt('REDIS_PORT', 6379),
+    password: process.env.REDIS_PASSWORD || undefined,
+    db: envInt('REDIS_DB', 0),
+  },
+
+  tsdb: {
+    url: process.env.TDENGINE_URL ?? 'http://127.0.0.1:6041',
+    username: process.env.TDENGINE_USER ?? 'root',
+    password: process.env.TDENGINE_PASSWORD ?? 'taosdata',
+    database: process.env.TDENGINE_DB ?? 'iotbase',
+    keepDays: envInt('TDENGINE_KEEP_DAYS', 365),
+  },
+
+  mqtt: {
+    enabled: envBool('MQTT_ENABLED', true),
+    url: process.env.MQTT_URL ?? 'mqtt://127.0.0.1:1883',
+    /** 平台内部服务账号（EMQX HTTP 认证回调放行） */
+    username: process.env.MQTT_USERNAME ?? 'iotbase-service',
+    password: process.env.MQTT_PASSWORD ?? 'iotbase-service-secret',
+    shareGroup: process.env.MQTT_SHARE_GROUP ?? 'iotbase',
+    clientId: process.env.MQTT_CLIENT_ID ?? `iotbase-api-${process.pid}`,
+  },
+} as const;

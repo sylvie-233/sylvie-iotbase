@@ -1,0 +1,80 @@
+# Sylvie IoTBase · 物联网基础开发平台
+
+面向企业物联网场景的基础开发平台，参考阿里云 IoT、华为云 IoT、ThingsBoard、JetLinks 等主流平台的功能基线，按「设备接入 → 物模型 → 设备管理 → 时序数据 → 消息下发 → 规则告警 → 开放集成」的链路逐模块建设。
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 语言 | TypeScript（全栈） |
+| Monorepo | pnpm 10 + Turborepo |
+| API | Hono + `@hono/zod-openapi` + mysql2 + mqtt.js + ioredis + pino |
+| 管理控制台 | React 18 + Vite + React Router + Tailwind CSS v4 + SWR + Zustand + ECharts |
+| 元数据库 | MySQL 8 |
+| 缓存 / 指标 | Redis 7 |
+| MQTT 接入 | EMQX 5（HTTP 认证 / ACL 回调） |
+| 时序存储 | TDengine 3（REST 接口） |
+| 对象存储（OTA / 文件，后续） | RustFS / S3 |
+
+## 目录结构
+
+```
+sylvie-iotbase/
+├── docs/                      # 功能清单与设计文档
+├── scripts/                   # 本地中间件编排（docker compose）
+│   ├── docker-compose.yml     # MySQL / Redis / EMQX / TDengine
+│   ├── emqx/emqx.conf         # EMQX 认证与 ACL 配置
+│   └── init/                  # MySQL 初始化 SQL（按模块追加）
+├── iotbase-monorepo/
+│   ├── apps/
+│   │   ├── api/               # Hono API：业务接口 + MQTT 消费 + 规则引擎
+│   │   └── console/           # 管理控制台（设备 / 物模型 / 告警 / 大盘）
+│   └── packages/
+│       ├── types/             # 共享类型、枚举、DTO
+│       ├── db/                # MySQL 连接与 schema
+│       ├── cache/             # Redis / 内存缓存与限流
+│       ├── mqtt/              # MQTT 客户端封装与 Topic 约定
+│       ├── tsdb/              # TDengine REST 客户端
+│       ├── logger/            # pino 日志
+│       ├── utils/             # 通用工具函数
+│       └── tsconfig/          # 共享 TS 配置
+└── manage.ps1                 # Windows 运维脚本（up / down / dev / logs）
+```
+
+## 快速开始
+
+前置：Node.js ≥ 20、pnpm ≥ 9、Docker Desktop。
+
+```powershell
+# 1. 启动中间件（MySQL 3306 / Redis 6379 / EMQX 1883·18083 / TDengine 6030·6041）
+pwsh ./manage.ps1 up
+
+# 2. 安装依赖（已配置 npmmirror 国内镜像）
+cd iotbase-monorepo
+pnpm install
+
+# 3. 初始化数据库结构与种子数据
+pnpm db:init
+
+# 4. 启动 API 与控制台
+pnpm dev            # API http://localhost:3000 · 控制台 http://localhost:3001
+```
+
+API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localhost:18083>（admin / public）。
+
+默认管理员账号见各模块说明（初始化种子 `admin / Admin@123456`）。
+
+## 模块进度
+
+- [x] M0 工程骨架与中间件编排
+- [ ] M1 认证与 RBAC
+- [ ] M2 物模型与产品
+- [ ] M3 设备管理与设备影子
+- [ ] M4 MQTT 接入与时序数据
+- [ ] M5 指令下发与影子同步
+- [ ] M6 告警规则与告警台账
+- [ ] M7 监控大盘与开放 API
+
+## License
+
+MIT

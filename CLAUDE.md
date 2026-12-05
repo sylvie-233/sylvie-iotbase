@@ -77,6 +77,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 模拟器：`NEXT_STANDALONE=1` 与 `API_BASE_URL=http://api:3000` 作为构建参数，运行 `node apps/emulator/server.js`；浏览器仍直连宿主 `ws://localhost:8083/mqtt`。
 - EMQX 回调使用 `http://host.docker.internal:3000`，本机开发与全栈容器（API 发布 3000）都适用；若只用容器内网络可改为 `http://api:3000`（仅全栈模式）。
 - 修改端口、环境变量、`emqx.conf`、构建参数时，同步更新 `scripts/.env.example`、README 与 `docs/项目使用说明.md`。
+- Dockerfile 不使用 `# syntax=docker/dockerfile:1`（避免国内额外拉取前端镜像）；`NODE_IMAGE` / `NGINX_IMAGE` 可通过 compose build args 覆盖为镜像站地址。
 
 ## 实现约定
 

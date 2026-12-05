@@ -27,3 +27,4 @@ docker compose -f scripts/docker-compose.yml down -v
 - `emqx/emqx.conf` 将认证与 ACL 回调指向宿主机 `http://host.docker.internal:3000`，即 API 的 3000 端口；本机 `pnpm dev` 与全栈容器（API 发布 3000）两种模式都适用。因此 API 需先运行，EMQX 的认证资源会在 API 上线后约 15 秒自动恢复。
 - 若改为纯容器内网络，可把 emqx.conf 的两个 URL 改成 `http://api:3000/...`（仅全栈模式可用）。
 - 若修改 `.env`，同时同步 `iotbase-monorepo/apps/api/.env`；修改 `EMQX_CALLBACK_TOKEN` 需同步 `emqx.conf` 的 `x-emqx-token`。
+- 国内网络拉取基础镜像慢时，可在 `scripts/.env` 设置 `NODE_IMAGE` / `NGINX_IMAGE` 指向镜像站（示例见 `.env.example`）；Dockerfile 已移除 BuildKit syntax 前端引用，构建时不再额外拉取 `docker/dockerfile` 镜像，首次拉取 `node:22-alpine` / `nginx:1.27-alpine` 后会被缓存。

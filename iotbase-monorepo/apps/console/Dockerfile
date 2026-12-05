@@ -1,7 +1,10 @@
-# syntax=docker/dockerfile:1
+
+# 基础镜像可通过构建参数替换为国内镜像站
+ARG NODE_IMAGE=node:22-alpine
+ARG NGINX_IMAGE=nginx:1.27-alpine
 
 # ---------- 构建阶段 ----------
-FROM node:22-alpine AS build
+FROM ${NODE_IMAGE} AS build
 
 WORKDIR /app
 
@@ -30,7 +33,7 @@ COPY . .
 RUN pnpm --filter @iotbase/console... build
 
 # ---------- 运行阶段：Nginx 托管 SPA 并代理 API ----------
-FROM nginx:1.27-alpine AS runner
+FROM ${NGINX_IMAGE} AS runner
 
 ENV TZ=Asia/Shanghai
 

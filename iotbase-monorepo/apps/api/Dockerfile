@@ -1,7 +1,10 @@
-# syntax=docker/dockerfile:1
+
+# 基础镜像可通过构建参数替换为国内镜像站，例如：
+#   docker compose build --build-arg NODE_IMAGE=docker.m.daocloud.io/library/node:22-alpine
+ARG NODE_IMAGE=node:22-alpine
 
 # ---------- 构建阶段：安装依赖并构建 API 及其 workspace 依赖 ----------
-FROM node:22-alpine AS build
+FROM ${NODE_IMAGE} AS build
 
 WORKDIR /app
 
@@ -32,7 +35,7 @@ RUN pnpm --filter @iotbase/api... build
 RUN pnpm --filter @iotbase/api --prod deploy --legacy /app/deploy
 
 # ---------- 运行阶段 ----------
-FROM node:22-alpine AS runner
+FROM ${NODE_IMAGE} AS runner
 
 ENV NODE_ENV=production \
     API_PORT=3000 \

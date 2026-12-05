@@ -400,3 +400,35 @@ export const ruleStatsSchema = z.object({
     }),
   ),
 });
+
+export const sceneListItemSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  description: z.string().nullable(),
+  thumbnailData: z.string().nullable(),
+  width: z.number(),
+  height: z.number(),
+  deviceCount: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const sceneDeviceSchema = z.object({
+  devicePk: z.number(),
+  deviceId: z.string(),
+  deviceName: z.string(),
+  productName: z.string(),
+  productKey: z.string(),
+  status: z.enum(['inactive', 'online', 'offline', 'disabled']),
+  lastSeenAt: z.string().nullable(),
+  x: z.number(),
+  y: z.number(),
+  label: z.string().nullable(),
+  icon: z.string().nullable(),
+});
+
+export const sceneDetailSchema = sceneListItemSchema.extend({
+  backgroundData: z.string().nullable(),
+  backgroundName: z.string().nullable(),
+  devices: z.array(sceneDeviceSchema),
+});

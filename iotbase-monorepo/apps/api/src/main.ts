@@ -24,6 +24,7 @@ import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
 import { registerStreamRoutes } from './routes/stream.routes.js';
+import { registerSceneRoutes } from './routes/scene.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
 import { streamService } from './services/stream.service.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
   registerNotifyChannelRoutes(app);
   registerDashboardRoutes(app);
   registerSystemRoutes(app);
+  registerSceneRoutes(app);
   registerStreamRoutes(app);
 
   app.onError(errorHandler);

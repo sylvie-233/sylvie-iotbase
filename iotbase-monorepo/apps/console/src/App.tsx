@@ -17,6 +17,8 @@ import { AlarmRecordsPage } from './pages/alarms/AlarmRecordsPage';
 import { AlarmRulesPage } from './pages/alarms/AlarmRulesPage';
 import { NotifyChannelsPage } from './pages/alarms/NotifyChannelsPage';
 import { RuleDesignerPage } from './pages/alarms/RuleDesignerPage';
+import { ScenesPage } from './pages/scenes/ScenesPage';
+import { SceneDetailPage } from './pages/scenes/SceneDetailPage';
 
 export default function App() {
   return (
@@ -36,6 +38,8 @@ export default function App() {
           <Route path="devices" element={<DevicesPage />} />
           <Route path="devices/:id" element={<DeviceDetailPage />} />
           <Route path="device-groups" element={<DeviceGroupsPage />} />
+          <Route path="scenes" element={<ScenesPage />} />
+          <Route path="scenes/:id" element={<SceneDetailPage />} />
           <Route path="alarms" element={<AlarmRecordsPage />} />
           <Route path="alarms/rules" element={<AlarmRulesPage />} />
           <Route path="alarms/designer" element={<RuleDesignerPage />} />

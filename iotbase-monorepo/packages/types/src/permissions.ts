@@ -13,6 +13,9 @@ export const Permissions = {
   DEVICE_DELETE: 'device:delete',
   DEVICE_COMMAND: 'device:command',
 
+  SCENE_VIEW: 'scene:view',
+  SCENE_MANAGE: 'scene:manage',
+
   TELEMETRY_VIEW: 'telemetry:view',
 
   ALARM_VIEW: 'alarm:view',

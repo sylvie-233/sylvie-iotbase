@@ -93,7 +93,9 @@ VALUES
   ('user:manage', '管理用户', '权限', '创建 / 编辑 / 停用用户'),
   ('role:manage', '管理角色权限', '权限', '维护角色与权限点'),
   ('audit:view', '查看审计日志', '权限', '查看操作审计日志'),
-  ('system:manage', '系统配置', '系统', '维护平台系统参数') AS new
+  ('system:manage', '系统配置', '系统', '维护平台系统参数'),
+  ('scene:view', '查看数字孪生', '数字孪生', '查看场景平面图与设备节点'),
+  ('scene:manage', '编辑数字孪生', '数字孪生', '创建 / 编辑场景与设备布局') AS new
 ON DUPLICATE KEY UPDATE name = new.name, group_name = new.group_name;
 
 -- 内置角色
@@ -113,7 +115,7 @@ SELECT r.id, p.id
 FROM sys_role r
 JOIN sys_permission p ON p.code IN (
   'dashboard:view', 'product:view', 'device:view', 'device:update', 'device:command',
-  'telemetry:view', 'alarm:view', 'alarm:manage'
+  'telemetry:view', 'alarm:view', 'alarm:manage', 'scene:view', 'scene:manage'
 )
 WHERE r.code = 'operator';
 
@@ -121,7 +123,7 @@ INSERT IGNORE INTO sys_role_permission (role_id, permission_id)
 SELECT r.id, p.id
 FROM sys_role r
 JOIN sys_permission p ON p.code IN (
-  'dashboard:view', 'product:view', 'device:view', 'telemetry:view', 'alarm:view'
+  'dashboard:view', 'product:view', 'device:view', 'telemetry:view', 'alarm:view', 'scene:view'
 )
 WHERE r.code = 'viewer';
 

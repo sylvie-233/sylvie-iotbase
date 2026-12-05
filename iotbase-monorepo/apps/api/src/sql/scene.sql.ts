@@ -1,0 +1,157 @@
+import type { SqlFragment } from '@iotbase/db';
+
+export interface SceneRow {
+  id: number;
+  name: string;
+  description: string | null;
+  background_data: string | null;
+  thumbnail_data: string | null;
+  background_name: string | null;
+  width: number;
+  height: number;
+  created_at: string;
+  updated_at: string;
+  device_count?: number;
+}
+
+export interface SceneDeviceRow {
+  device_pk: number;
+  device_id: string;
+  device_name: string;
+  status: string;
+  last_seen_at: string | null;
+  product_name: string;
+  product_key: string;
+  x: number;
+  y: number;
+  label: string | null;
+  icon: string | null;
+}
+
+const SCENE_LIST_SELECT = `
+  SELECT s.id, s.name, s.description, s.thumbnail_data, s.width, s.height,
+         s.created_at, s.updated_at,
+         (SELECT COUNT(*) FROM iot_scene_device d WHERE d.scene_id = s.id) AS device_count
+  FROM iot_scene s
+`;
+
+export const sqlSelectScenes = (limit = 200): SqlFragment => ({
+  sql: `${SCENE_LIST_SELECT} ORDER BY s.updated_at DESC, s.id DESC LIMIT ?`,
+  params: [limit],
+});
+
+export const sqlSelectSceneById = (id: number): SqlFragment => ({
+  sql: 'SELECT * FROM iot_scene WHERE id = ? LIMIT 1',
+  params: [id],
+});
+
+export const sqlInsertScene = (input: {
+  name: string;
+  description: string | null;
+  backgroundData: string | null;
+  thumbnailData: string | null;
+  backgroundName: string | null;
+  width: number;
+  height: number;
+  createdBy: number | null;
+  at: string;
+}): SqlFragment => ({
+  sql: `INSERT INTO iot_scene
+        (name, description, background_data, thumbnail_data, background_name, width, height, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  params: [
+    input.name,
+    input.description,
+    input.backgroundData,
+    input.thumbnailData,
+    input.backgroundName,
+    input.width,
+    input.height,
+    input.createdBy,
+    input.at,
+    input.at,
+  ],
+});
+
+export const sqlUpdateScene = (input: {
+  id: number;
+  name: string;
+  description: string | null;
+  backgroundData: string | null;
+  thumbnailData: string | null;
+  backgroundName: string | null;
+  width: number;
+  height: number;
+  at: string;
+}): SqlFragment => ({
+  sql: `UPDATE iot_scene SET
+          name = ?, description = ?, background_data = ?, thumbnail_data = ?,
+          background_name = ?, width = ?, height = ?, updated_at = ?
+        WHERE id = ?`,
+  params: [
+    input.name,
+    input.description,
+    input.backgroundData,
+    input.thumbnailData,
+    input.backgroundName,
+    input.width,
+    input.height,
+    input.at,
+    input.id,
+  ],
+});
+
+export const sqlDeleteScene = (id: number): SqlFragment => ({
+  sql: 'DELETE FROM iot_scene WHERE id = ?',
+  params: [id],
+});
+
+export const sqlDeleteSceneDevices = (sceneId: number): SqlFragment => ({
+  sql: 'DELETE FROM iot_scene_device WHERE scene_id = ?',
+  params: [sceneId],
+});
+
+export const sqlSelectSceneDevices = (sceneId: number): SqlFragment => ({
+  sql: `SELECT d.device_pk, dev.device_id, dev.device_name, dev.status, dev.last_seen_at,
+               p.name AS product_name, p.product_key,
+               d.x, d.y, d.label, d.icon
+        FROM iot_scene_device d
+        JOIN iot_device dev ON dev.id = d.device_pk
+        JOIN iot_product p ON p.id = dev.product_id
+        WHERE d.scene_id = ?
+        ORDER BY d.id ASC`,
+  params: [sceneId],
+});
+
+export const sqlInsertSceneDevice = (input: {
+  sceneId: number;
+  devicePk: number;
+  x: number;
+  y: number;
+  label: string | null;
+  icon: string | null;
+  at: string;
+}): SqlFragment => ({
+  sql: `INSERT INTO iot_scene_device
+        (scene_id, device_pk, x, y, label, icon, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  params: [
+    input.sceneId,
+    input.devicePk,
+    input.x,
+    input.y,
+    input.label,
+    input.icon,
+    input.at,
+    input.at,
+  ],
+});
+
+export const sqlSelectDeviceIdsExisting = (ids: number[]): SqlFragment => {
+  if (ids.length === 0) return { sql: 'SELECT 1 WHERE 1 = 0', params: [] };
+  const placeholders = ids.map(() => '?').join(',');
+  return {
+    sql: `SELECT id FROM iot_device WHERE id IN (${placeholders})`,
+    params: [...ids],
+  };
+};

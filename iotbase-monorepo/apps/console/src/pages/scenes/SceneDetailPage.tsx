@@ -1,0 +1,747 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Link, useParams } from 'react-router-dom';
+import useSWR from 'swr';
+import {
+  Activity,
+  AirVent,
+  ArrowLeft,
+  Cpu,
+  Download,
+  Fan,
+  ImagePlus,
+  Lightbulb,
+  MapPin,
+  Move,
+  Plus,
+  Save,
+  Trash2,
+} from 'lucide-react';
+import type {
+  DeviceItem,
+  DeviceStatus,
+  LatestTelemetryItem,
+  Paginated,
+  SceneDetail,
+  SceneInput,
+  SceneLayoutDevice,
+} from '@iotbase/types';
+import { apiRequest, ApiError, fetcher } from '@/lib/api';
+import { usePermission } from '@/components/auth/AuthProvider';
+import { Badge, EmptyState } from '@/components/ui/Badge';
+import { toast } from '@/components/ui/Toast';
+import { compressImage, exportScenePng } from '@/lib/image';
+import { clsx } from 'clsx';
+
+const statusMeta: Record<
+  DeviceStatus,
+  { label: string; dot: string; ring: string; badge: 'teal' | 'amber' | 'coral' | 'slate' }
+> = {
+  online: { label: '在线', dot: 'bg-teal-500', ring: 'border-teal-500', badge: 'teal' },
+  offline: { label: '离线', dot: 'bg-slate-400', ring: 'border-slate-400', badge: 'slate' },
+  inactive: { label: '未激活', dot: 'bg-amber-500', ring: 'border-amber-500', badge: 'amber' },
+  disabled: { label: '已停用', dot: 'bg-coral-500', ring: 'border-coral-500', badge: 'coral' },
+};
+
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, value));
+}
+
+function deviceIcon(deviceName: string, productName: string) {
+  const text = `${deviceName} ${productName}`;
+  if (/灯|light|bulb/i.test(text)) return Lightbulb;
+  if (/风扇|fan/i.test(text)) return Fan;
+  if (/空调|air|hvac/i.test(text)) return AirVent;
+  if (/传感|sensor|温|湿|仪/i.test(text)) return Activity;
+  return Cpu;
+}
+
+export function SceneDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const scenePk = Number(id);
+  const canManage = usePermission()('scene:manage');
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const { data: scene, isLoading, error, mutate } = useSWR<SceneDetail>(
+    Number.isFinite(scenePk) ? `/scenes/${scenePk}` : null,
+    fetcher,
+    { refreshInterval: 10_000, revalidateOnFocus: false },
+  );
+  const { data: devicesData } = useSWR<Paginated<DeviceItem>>(
+    '/devices?page=1&pageSize=200',
+    fetcher,
+    { refreshInterval: 60_000 },
+  );
+
+  const [mode, setMode] = useState<'edit' | 'view'>(canManage ? 'edit' : 'view');
+  const [layout, setLayout] = useState<SceneLayoutDevice[]>([]);
+  const [selectedPk, setSelectedPk] = useState<number | null>(null);
+  const [layoutDirty, setLayoutDirty] = useState(false);
+  const [bgDirty, setBgDirty] = useState(false);
+  const [metaDirty, setMetaDirty] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [background, setBackground] = useState<{
+    dataUrl: string | null;
+    thumb: string | null;
+    fileName: string | null;
+    width: number;
+    height: number;
+  }>({ dataUrl: null, thumb: null, fileName: null, width: 1600, height: 1000 });
+  const [search, setSearch] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const { data: latest } = useSWR<{ items: LatestTelemetryItem[]; updatedAt: string | null }>(
+    selectedPk ? `/devices/${selectedPk}/telemetry/latest` : null,
+    fetcher,
+    { refreshInterval: 15_000 },
+  );
+
+  // 场景基础信息
+  useEffect(() => {
+    if (!scene) return;
+    setName(scene.name);
+    setDescription(scene.description ?? '');
+    setBackground({
+      dataUrl: scene.backgroundData,
+      thumb: scene.thumbnailData,
+      fileName: scene.backgroundName,
+      width: scene.width,
+      height: scene.height,
+    });
+    setBgDirty(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene?.id, scene?.backgroundData, scene?.thumbnailData, scene?.backgroundName]);
+
+  // 布局同步：有未保存修改时不覆盖
+  useEffect(() => {
+    if (!scene || layoutDirty) return;
+    setLayout(
+      scene.devices.map((device) => ({
+        devicePk: device.devicePk,
+        x: device.x,
+        y: device.y,
+        label: device.label,
+        icon: device.icon,
+      })),
+    );
+  }, [scene, layoutDirty]);
+
+  const deviceMap = useMemo(
+    () => new Map((devicesData?.list ?? []).map((device) => [device.id, device])),
+    [devicesData],
+  );
+  const sceneDeviceMap = useMemo(
+    () => new Map((scene?.devices ?? []).map((device) => [device.devicePk, device])),
+    [scene],
+  );
+
+  function metaFor(devicePk: number) {
+    const sceneDevice = sceneDeviceMap.get(devicePk);
+    const device = deviceMap.get(devicePk);
+    return {
+      deviceName: sceneDevice?.deviceName ?? device?.deviceName ?? `设备 #${devicePk}`,
+      productName: sceneDevice?.productName ?? device?.productName ?? '',
+      productKey: sceneDevice?.productKey ?? device?.productKey ?? '',
+      status: (sceneDevice?.status ?? device?.status ?? 'offline') as DeviceStatus,
+      lastSeenAt: sceneDevice?.lastSeenAt ?? device?.lastSeenAt ?? null,
+      deviceId: sceneDevice?.deviceId ?? device?.deviceId ?? '',
+    };
+  }
+
+  const selectedMeta = selectedPk ? metaFor(selectedPk) : null;
+  const selectedLayout = layout.find((item) => item.devicePk === selectedPk) ?? null;
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { online: 0, offline: 0, inactive: 0, disabled: 0 };
+    for (const item of layout) {
+      const status = metaFor(item.devicePk).status;
+      counts[status] = (counts[status] ?? 0) + 1;
+    }
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, scene, devicesData]);
+
+  const filteredDevices = (devicesData?.list ?? []).filter((device) => {
+    const keyword = search.trim().toLowerCase();
+    if (!keyword) return true;
+    return (
+      device.deviceName.toLowerCase().includes(keyword) ||
+      device.deviceId.toLowerCase().includes(keyword) ||
+      device.productName.toLowerCase().includes(keyword)
+    );
+  });
+
+  function addDevice(device: DeviceItem, x = 50, y = 50): void {
+    if (layout.some((item) => item.devicePk === device.id)) {
+      toast('设备已在场景中', 'info');
+      setSelectedPk(device.id);
+      return;
+    }
+    setLayout((current) => [
+      ...current,
+      { devicePk: device.id, x, y, label: null, icon: null },
+    ]);
+    setLayoutDirty(true);
+    setSelectedPk(device.id);
+  }
+
+  function removeSelected(): void {
+    if (!selectedPk) return;
+    setLayout((current) => current.filter((item) => item.devicePk !== selectedPk));
+    setLayoutDirty(true);
+    setSelectedPk(null);
+  }
+
+  function handleDragStart(event: DragEvent<HTMLDivElement>, device: DeviceItem): void {
+    event.dataTransfer.setData('text/device-pk', String(device.id));
+    event.dataTransfer.effectAllowed = 'copy';
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    if (mode !== 'edit') return;
+    const pk = Number(event.dataTransfer.getData('text/device-pk'));
+    const canvas = canvasRef.current;
+    if (!pk || !canvas) return;
+    const device = deviceMap.get(pk);
+    if (!device) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = clampPercent(((event.clientX - rect.left) / rect.width) * 100);
+    const y = clampPercent(((event.clientY - rect.top) / rect.height) * 100);
+    if (layout.some((item) => item.devicePk === pk)) {
+      setLayout((current) =>
+        current.map((item) => (item.devicePk === pk ? { ...item, x, y } : item)),
+      );
+      setLayoutDirty(true);
+      setSelectedPk(pk);
+    } else {
+      addDevice(device, x, y);
+    }
+  }
+
+  function startMarkerDrag(
+    event: ReactPointerEvent<HTMLButtonElement>,
+    devicePk: number,
+  ): void {
+    if (mode !== 'edit') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedPk(devicePk);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const move = (moveEvent: PointerEvent) => {
+      const x = clampPercent(((moveEvent.clientX - rect.left) / rect.width) * 100);
+      const y = clampPercent(((moveEvent.clientY - rect.top) / rect.height) * 100);
+      setLayout((current) =>
+        current.map((item) => (item.devicePk === devicePk ? { ...item, x, y } : item)),
+      );
+      setLayoutDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  async function handleImageUpload(file: File | undefined): Promise<void> {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const full = await compressImage(file, 1600, 1200, 0.82);
+      const thumb = await compressImage(file, 360, 240, 0.72);
+      setBackground({
+        dataUrl: full.dataUrl,
+        thumb: thumb.dataUrl,
+        fileName: file.name,
+        width: full.width,
+        height: full.height,
+      });
+      setBgDirty(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '图片处理失败', 'error');
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function handleSave(): Promise<void> {
+    if (!scene || !name.trim()) {
+      toast('请填写场景名称', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const body: SceneInput = {
+        name: name.trim(),
+        description: description.trim() || null,
+      };
+      if (bgDirty) {
+        body.backgroundData = background.dataUrl;
+        body.thumbnailData = background.thumb;
+        body.backgroundName = background.fileName;
+        body.width = background.width;
+        body.height = background.height;
+      }
+      await apiRequest(`/scenes/${scenePk}`, { method: 'PUT', body });
+      if (layoutDirty) {
+        await apiRequest(`/scenes/${scenePk}/layout`, {
+          method: 'PUT',
+          body: {
+            devices: layout.map((item) => ({
+              devicePk: item.devicePk,
+              x: item.x,
+              y: item.y,
+              label: item.label ?? null,
+              icon: item.icon ?? null,
+            })),
+          },
+        });
+      }
+      toast('场景已保存');
+      setLayoutDirty(false);
+      setBgDirty(false);
+      setMetaDirty(false);
+      void mutate();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : '保存失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleExport(): Promise<void> {
+    setExporting(true);
+    try {
+      await exportScenePng({
+        background: background.dataUrl,
+        width: background.width,
+        height: background.height,
+        title: name || scene?.name || '数字孪生场景',
+        markers: layout.map((item) => {
+          const meta = metaFor(item.devicePk);
+          return {
+            x: item.x,
+            y: item.y,
+            label: item.label || meta.deviceName,
+            status: meta.status,
+          };
+        }),
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '导出失败', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (isLoading) {
+    return <div className="panel px-4 py-16 text-center text-[13px] text-slate-400">正在加载场景…</div>;
+  }
+  if (!scene) {
+    return (
+      <div className="panel">
+        <EmptyState
+          icon={<MapPin size={16} />}
+          title={error instanceof ApiError && error.status === 404 ? '场景不存在' : '场景加载失败'}
+          description={error instanceof Error ? error.message : '请稍后重试。'}
+          action={
+            <Link to="/scenes" className="btn btn-ghost">
+              返回场景列表
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  const dirty = layoutDirty || bgDirty || metaDirty;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
+            <Link to="/scenes" className="hover:text-slate-600">
+              数字孪生
+            </Link>
+            <span>/</span>
+            <span className="truncate">{scene.name}</span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            {mode === 'edit' ? (
+              <input
+                className="input h-9 w-[280px] text-[16px] font-semibold"
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setMetaDirty(true);
+                }}
+                maxLength={64}
+              />
+            ) : (
+              <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">
+                {scene.name}
+              </h1>
+            )}
+            {dirty && <Badge tone="amber">有未保存修改</Badge>}
+          </div>
+          <p className="mt-1 text-[12px] text-slate-500">
+            {scene.description || '平面图数字孪生：拖拽设备到平面图上，实时查看状态与遥测。'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/scenes" className="btn btn-ghost">
+            <ArrowLeft size={14} />
+            返回
+          </Link>
+          {canManage && (
+            <button
+              className="btn btn-ghost"
+              onClick={() => setMode(mode === 'edit' ? 'view' : 'edit')}
+            >
+              {mode === 'edit' ? '预览模式' : '编辑模式'}
+            </button>
+          )}
+          {mode === 'edit' && (
+            <>
+              <button
+                className="btn btn-ghost"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+              >
+                <ImagePlus size={14} />
+                {uploading ? '处理中…' : '上传平面图'}
+              </button>
+              <button className="btn btn-primary" onClick={() => void handleSave()} disabled={saving}>
+                <Save size={14} />
+                {saving ? '保存中…' : '保存场景'}
+              </button>
+            </>
+          )}
+          <button className="btn btn-ghost" onClick={() => void handleExport()} disabled={exporting}>
+            <Download size={14} />
+            {exporting ? '导出中…' : '导出 PNG'}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(event) => void handleImageUpload(event.target.files?.[0])}
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[280px_1fr_300px]">
+        {mode === 'edit' && (
+          <aside className="panel flex max-h-[720px] flex-col overflow-hidden">
+            <div className="border-b border-mist-200 px-3 py-2.5">
+              <div className="panel-title">设备库</div>
+              <input
+                className="input mt-2 h-8 text-[12px]"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="搜索设备 / DeviceId"
+              />
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {filteredDevices.length === 0 ? (
+                <p className="px-2 py-6 text-center text-[12px] text-slate-400">
+                  暂无设备，请先在设备管理中注册。
+                </p>
+              ) : (
+                filteredDevices.map((device) => {
+                  const placed = layout.some((item) => item.devicePk === device.id);
+                  const meta = statusMeta[device.status];
+                  return (
+                    <div
+                      key={device.id}
+                      draggable
+                      onDragStart={(event) => handleDragStart(event, device)}
+                      className="group mb-1.5 flex cursor-grab items-center justify-between gap-2 rounded-xs border border-mist-200 bg-white px-2.5 py-2 active:cursor-grabbing"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={clsx('status-dot', meta.dot)} />
+                          <span className="truncate text-[12px] font-medium text-ink-900">
+                            {device.deviceName}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10px] text-slate-400">
+                          {device.productName} · {meta.label}
+                        </div>
+                      </div>
+                      <button
+                        className={clsx(
+                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-xs border transition-colors',
+                          placed
+                            ? 'border-teal-100 bg-teal-50 text-teal-700'
+                            : 'border-mist-200 text-slate-400 hover:border-teal-200 hover:text-teal-700',
+                        )}
+                        onClick={() => addDevice(device)}
+                        title={placed ? '已在场景中' : '放到平面图中心'}
+                        aria-label={`添加设备 ${device.deviceName}`}
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="border-t border-mist-200 px-3 py-2 text-[11px] text-slate-400">
+              拖拽设备到平面图，或点击 + 放到中心。
+            </div>
+          </aside>
+        )}
+
+        <div className={clsx('min-w-0', mode !== 'edit' && 'xl:col-span-2')}>
+          <div className="panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist-200 px-3 py-2">
+              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <Move size={13} />
+                {mode === 'edit' ? '拖动设备节点调整位置' : '点击设备节点查看详情'}
+              </div>
+              <div className="flex items-center gap-2 text-[11px]">
+                {(['online', 'offline', 'inactive', 'disabled'] as DeviceStatus[]).map((status) => (
+                  <span key={status} className="flex items-center gap-1 text-slate-500">
+                    <span className={clsx('status-dot', statusMeta[status].dot)} />
+                    {statusMeta[status].label} {statusCounts[status] ?? 0}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="overflow-auto p-3">
+              <div
+                ref={canvasRef}
+                className="relative mx-auto w-full max-w-[1100px] select-none overflow-hidden rounded-xs border border-mist-200 bg-white"
+                style={{
+                  aspectRatio: `${background.width} / ${background.height}`,
+                  backgroundImage:
+                    'linear-gradient(#eef4f4 1px, transparent 1px), linear-gradient(90deg, #eef4f4 1px, transparent 1px)',
+                  backgroundSize: '32px 32px',
+                }}
+                onDragOver={(event) => {
+                  if (mode === 'edit') event.preventDefault();
+                }}
+                onDrop={handleDrop}
+                onClick={() => setSelectedPk(null)}
+              >
+                {background.dataUrl && (
+                  <img
+                    src={background.dataUrl}
+                    alt={background.fileName ?? scene.name}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-fill"
+                    draggable={false}
+                  />
+                )}
+                {layout.map((item) => {
+                  const meta = metaFor(item.devicePk);
+                  const Icon = deviceIcon(meta.deviceName, meta.productName);
+                  const status = statusMeta[meta.status];
+                  const label = item.label || meta.deviceName;
+                  return (
+                    <button
+                      key={item.devicePk}
+                      className={clsx(
+                        'absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1',
+                        mode === 'edit' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+                      )}
+                      style={{ left: `${item.x}%`, top: `${item.y}%` }}
+                      onPointerDown={(event) => startMarkerDrag(event, item.devicePk)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedPk(item.devicePk);
+                      }}
+                      title={`${meta.deviceName} · ${status.label}`}
+                    >
+                      <span
+                        className={clsx(
+                          'flex h-8 w-8 items-center justify-center rounded-full border-2 bg-white shadow-md transition-transform',
+                          status.ring,
+                          selectedPk === item.devicePk && 'scale-110 ring-2 ring-teal-200',
+                        )}
+                      >
+                        <Icon size={15} className="text-ink-900" />
+                      </span>
+                      <span className="max-w-[120px] truncate rounded-[2px] bg-ink-950/70 px-1.5 py-0.5 text-[10px] text-white">
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+                {layout.length === 0 && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <p className="rounded-xs bg-white/85 px-4 py-3 text-center text-[12px] text-slate-400">
+                      {mode === 'edit'
+                        ? '从左侧拖入设备，或上传房间平面图作为底图'
+                        : '该场景还没有设备节点'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside className="panel max-h-[720px] overflow-y-auto p-4">
+          {selectedPk && selectedMeta ? (
+            <div className="space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[14px] font-semibold text-ink-900">
+                    {selectedMeta.deviceName}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-400">
+                    {selectedMeta.deviceId}
+                  </div>
+                </div>
+                <Badge tone={statusMeta[selectedMeta.status].badge}>
+                  {statusMeta[selectedMeta.status].label}
+                </Badge>
+              </div>
+              <dl className="space-y-1.5 text-[12px]">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-400">产品</dt>
+                  <dd className="truncate text-right text-ink-900">{selectedMeta.productName}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-400">最近活跃</dt>
+                  <dd className="text-right text-ink-900">{selectedMeta.lastSeenAt ?? '—'}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-400">位置</dt>
+                  <dd className="data-num text-right text-ink-900">
+                    {selectedLayout ? `${selectedLayout.x.toFixed(1)}% , ${selectedLayout.y.toFixed(1)}%` : '—'}
+                  </dd>
+                </div>
+              </dl>
+
+              {latest && latest.items.length > 0 && (
+                <div>
+                  <div className="mb-1.5 text-[11px] text-slate-400">最新遥测</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {latest.items.slice(0, 6).map((item) => (
+                      <div key={item.identifier} className="rounded-xs bg-mist-50 px-2 py-1.5">
+                        <div className="text-[10px] text-slate-400">{item.name}</div>
+                        <div className="data-num truncate text-[12px] text-ink-900">
+                          {item.value === null || item.value === undefined
+                            ? '—'
+                            : typeof item.value === 'object'
+                              ? JSON.stringify(item.value)
+                              : String(item.value)}
+                          {item.unit ? ` ${item.unit}` : ''}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {mode === 'edit' && (
+                <div>
+                  <label className="label">场景内标签</label>
+                  <input
+                    className="input h-8 text-[12px]"
+                    value={selectedLayout?.label ?? ''}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setLayout((current) =>
+                        current.map((item) =>
+                          item.devicePk === selectedPk ? { ...item, label: value } : item,
+                        ),
+                      );
+                      setLayoutDirty(true);
+                    }}
+                    placeholder={selectedMeta.deviceName}
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <Link
+                  to={`/devices/${selectedPk}`}
+                  className="btn btn-ghost h-8 flex-1"
+                >
+                  设备详情
+                </Link>
+                {mode === 'edit' && (
+                  <button
+                    className="btn btn-ghost h-8 text-coral-600"
+                    onClick={removeSelected}
+                  >
+                    <Trash2 size={13} />
+                    移出场景
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xs border border-teal-100 bg-teal-50 text-teal-700">
+                  <MapPin size={16} />
+                </span>
+                <div>
+                  <div className="text-[13px] font-medium text-ink-900">场景信息</div>
+                  <div className="text-[11px] text-slate-400">
+                    {layout.length} 个设备节点
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-2 text-[12px]">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">平面图</span>
+                  <span className="truncate text-ink-900">
+                    {background.fileName ?? '未上传'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">画布尺寸</span>
+                  <span className="data-num text-ink-900">
+                    {background.width} × {background.height}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">最近保存</span>
+                  <span className="text-ink-900">{scene.updatedAt}</span>
+                </div>
+              </div>
+              {mode === 'edit' && (
+                <div>
+                  <label className="label">场景描述</label>
+                  <textarea
+                    className="input h-[64px] resize-none py-2 text-[12px]"
+                    value={description}
+                    onChange={(event) => {
+                      setDescription(event.target.value);
+                      setMetaDirty(true);
+                    }}
+                    maxLength={255}
+                  />
+                </div>
+              )}
+              <div className="rounded-xs border border-dashed border-mist-200 px-3 py-3 text-[11px] leading-relaxed text-slate-400">
+                提示：设备状态通过 SSE 实时更新；编辑模式下可拖动节点调整位置，保存后会持久化布局与平面图。
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

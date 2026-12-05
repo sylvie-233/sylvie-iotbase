@@ -7,6 +7,7 @@ import {
   FolderTree,
   Gauge,
   LineChart,
+  Map,
   ScrollText,
   Settings2,
   ShieldCheck,
@@ -63,6 +64,12 @@ export const navGroups: NavGroup[] = [
         to: '/device-groups',
         icon: <FolderTree size={16} strokeWidth={1.8} />,
         permission: 'device:view',
+      },
+      {
+        label: '数字孪生',
+        to: '/scenes',
+        icon: <Map size={16} strokeWidth={1.8} />,
+        permission: 'scene:view',
       },
     ],
   },
@@ -143,6 +150,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname === '/') return 'dashboard:view';
   if (pathname.startsWith('/products')) return 'product:view';
   if (pathname.startsWith('/device-groups')) return 'device:view';
+  if (pathname.startsWith('/scenes')) return 'scene:view';
   if (pathname.startsWith('/devices')) return 'device:view';
   if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
   if (pathname.startsWith('/alarms/designer')) return 'alarm:manage';
@@ -159,6 +167,7 @@ export const pageTitles: Record<string, string> = {
   '/products': '产品与物模型',
   '/devices': '设备管理',
   '/device-groups': '设备分组',
+  '/scenes': '数字孪生',
   '/alarms': '告警中心',
   '/alarms/rules': '告警规则',
   '/alarms/channels': '通知渠道',

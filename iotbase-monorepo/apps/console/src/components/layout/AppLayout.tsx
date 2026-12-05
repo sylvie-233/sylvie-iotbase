@@ -31,7 +31,9 @@ function usePageTitle(): string {
       ? '物模型'
       : location.pathname.startsWith('/devices/')
         ? '设备详情'
-        : '控制台')
+        : location.pathname.startsWith('/scenes/')
+          ? '数字孪生场景'
+          : '控制台')
   );
 }
 

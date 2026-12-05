@@ -53,7 +53,7 @@ export function useLiveStream(): void {
           event === 'property.reported' ||
           event === 'command.reply'
         ) {
-          schedule(['/devices']);
+          schedule(['/devices', '/scenes']);
         }
       },
     });

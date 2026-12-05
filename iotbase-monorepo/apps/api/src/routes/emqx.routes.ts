@@ -8,16 +8,18 @@ import { moduleLogger } from '../utils/logger.js';
 const log = moduleLogger('emqx');
 
 const authBodySchema = z.object({
-  clientid: z.string().max(128),
+  // 字段允许缺省：EMQX 资源健康探测可能发送空报文，返回 200 才能让资源恢复；
+  // 实际认证逻辑仍会因校验失败返回 deny。
+  clientid: z.string().max(128).optional().default(''),
   username: z.string().max(128).optional().default(''),
   password: z.string().max(256).optional().default(''),
 });
 
 const aclBodySchema = z.object({
-  clientid: z.string().max(128),
+  clientid: z.string().max(128).optional().default(''),
   username: z.string().max(128).optional().default(''),
-  topic: z.string().max(512),
-  action: z.enum(['publish', 'subscribe']),
+  topic: z.string().max(512).optional().default(''),
+  action: z.enum(['publish', 'subscribe']).optional().default('publish'),
 });
 
 const authRoute = createRoute({

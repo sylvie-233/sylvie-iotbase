@@ -45,7 +45,7 @@ export function Modal({
       panel?.querySelector<HTMLElement>('[data-autofocus]') ??
       panel?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, select') ??
       focusables()[0];
-    window.setTimeout(() => preferred?.focus(), 30);
+    const focusTimer = window.setTimeout(() => preferred?.focus(), 30);
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -71,6 +71,7 @@ export function Modal({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown, true);
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();

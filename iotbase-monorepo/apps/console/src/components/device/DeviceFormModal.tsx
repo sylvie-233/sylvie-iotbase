@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   DeviceCredential,
   DeviceGroupItem,
@@ -45,9 +45,20 @@ export function DeviceFormModal({
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const initializedKey = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKey.current = null;
+      return;
+    }
+    // 只在该弹窗新打开或切换编辑对象时初始化表单；实时刷新导致的 device 对象
+    // 引用变化不应重置用户正在编辑的内容。
+    const key = device
+      ? `edit:${device.id}`
+      : `new:${defaultProductId ?? ''}:${products[0]?.id ?? ''}`;
+    if (initializedKey.current === key) return;
+    initializedKey.current = key;
     setError(null);
     if (device) {
       setForm({

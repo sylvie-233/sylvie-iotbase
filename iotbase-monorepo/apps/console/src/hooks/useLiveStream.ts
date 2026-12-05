@@ -25,11 +25,11 @@ export function useLiveStream(): void {
         const list = [...pending];
         pending.clear();
         timer = null;
+        // 只触发 revalidate，不传 data / options：传第三个参数会让 SWR 先把匹配
+        // 缓存置为 undefined，导致设备详情等页面短暂卸载重建（表单输入被清空）。
         void mutate(
           (key) =>
             typeof key === 'string' && list.some((prefix) => key.startsWith(prefix)),
-          undefined,
-          { revalidate: true },
         );
       }, 200);
     };
@@ -53,7 +53,14 @@ export function useLiveStream(): void {
           event === 'property.reported' ||
           event === 'command.reply'
         ) {
-          schedule(['/devices', '/scenes']);
+          const payload = data as { devicePk?: number; id?: number } | null;
+          const devicePk = payload?.devicePk ?? payload?.id;
+          // 只刷新当前设备详情与设备列表，避免一次上报刷新全站所有设备缓存
+          schedule(
+            devicePk
+              ? [`/devices/${devicePk}`, '/devices?', '/scenes']
+              : ['/devices', '/scenes'],
+          );
         }
       },
     });

@@ -34,15 +34,26 @@ function isNumeric(dataType: DataType): boolean {
 function parseParamValue(param: ThingParam, raw: string | boolean | undefined): unknown {
   if (param.dataType === 'bool') return Boolean(raw);
   if (isNumeric(param.dataType)) {
+    if (raw === undefined || raw === '') {
+      if (param.required) throw new Error(`请填写参数 ${param.name}`);
+      return 0;
+    }
     const value = Number(raw);
-    return Number.isFinite(value) ? value : 0;
+    if (!Number.isFinite(value)) throw new Error(`参数 ${param.name} 需要合法数字`);
+    return value;
   }
   if (param.dataType === 'struct' || param.dataType === 'array') {
+    if ((raw === undefined || raw === '') && param.required) {
+      throw new Error(`请填写参数 ${param.name}`);
+    }
     try {
-      return JSON.parse(String(raw ?? ''));
+      return JSON.parse(String(raw ?? '{}'));
     } catch {
       throw new Error(`参数 ${param.name} 需要合法 JSON`);
     }
+  }
+  if (param.required && (raw === undefined || raw === '')) {
+    throw new Error(`请填写参数 ${param.name}`);
   }
   return String(raw ?? '');
 }
@@ -100,7 +111,7 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
   const { data: logs, mutate: mutateLogs } = useSWR<Paginated<CommandLogItem>>(
     `/devices/${device.id}/commands?pageSize=15`,
     fetcher,
-    { refreshInterval: 3_000, revalidateOnFocus: true },
+    { refreshInterval: 15_000, revalidateOnFocus: false },
   );
 
   const [tab, setTab] = useState<'service' | 'property'>('service');
@@ -345,7 +356,7 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
         <div className="flex items-center gap-2 px-4 py-2.5">
           <TerminalSquare size={13} className="text-slate-400" />
           <span className="text-[12px] font-medium text-ink-900">下发记录</span>
-          <span className="text-[11px] text-slate-400">最近 15 条 · 每 3 秒刷新</span>
+          <span className="text-[11px] text-slate-400">最近 15 条 · 实时更新 · 15 秒兜底</span>
         </div>
         <div className="max-h-[300px] overflow-y-auto">
           <table className="hairline-table">

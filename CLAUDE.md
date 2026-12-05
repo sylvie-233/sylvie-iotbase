@@ -150,7 +150,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 规则 `iot_alarm_rule`：`threshold`（属性比较）/ `event`（物模型事件）/ `offline`（设备离线）；作用域支持产品、单设备、设备分组与标签（任一标签命中），阈值/事件规则必须指定产品，离线规则至少指定产品或设备。
 - 规则引擎字段：`conditions`（多条件，最多 10 个）、`condition_logic`（AND/OR）、`actions`（动作数组，最多 10 个）、`scope_tags`、`scope_group_id`、`for_seconds`（阈值条件持续秒数）、`hit_count`、`last_triggered_at`。旧规则无 `conditions` 时回退到 `identifier/operator/threshold`；无 `actions` 时默认创建告警。
 - 规则引擎订阅内部事件：属性上报用「最新值状态（内存 + 影子兜底）」评估阈值规则（未命中则清除同规则同设备的未清除告警并重置持续时间）、事件上报按事件标识/级别过滤后以事件参数评估条件、设备离线触发离线规则、设备上线自动清除离线告警。`for_seconds` 使用缓存键 `rule:sustain:{ruleId}:{devicePk}`，每个连续命中周期只执行一次动作。
-- 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、command（`commandService.sendService` / `setPropertyDesired`）、transform（`renderTransform` 模板映射写入本次执行的 `vars`，后续动作可用 `{{vars.key}}`；声明式，不执行任意代码）；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
+- 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、command（`commandService.sendService` / `setPropertyDesired`）、transform（`renderTransform` 模板映射写入本次执行的 `vars`，后续动作可用 `{{vars.key}}`；声明式，不执行任意代码）；每个动作可带 `when` 条件（动作级分支），不满足时跳过并在执行记录标记 `skipped`；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
 - 规则调试 `POST /api/alarm-rules/{id}/test` 只评估条件与动作预览，无副作用；执行记录 `GET /api/alarm-rules/{id}/executions` 分页返回；规则详情 `GET /api/alarm-rules/{id}`。
 - 可视化编排：`graph` JSON 保存节点 id/type/position 与连线，仅用于布局；执行仍读取 conditions/actions。控制台 `/alarms/designer` 使用 `@xyflow/react` 画布（触发源 → 条件 → 动作），支持拖拽、节点配置、保存与调试，需 `alarm:manage`。
 - 版本与指标：`iot_rule_version` 在每次创建/更新后保存规则快照（`INSERT ... SELECT MAX(version)+1`，唯一键冲突重试）；`GET /{id}/versions`、`POST /{id}/rollback`（以快照更新并生成新版本）；`GET /{id}/stats` 返回命中次数、近 7 天执行趋势与最近 500 条执行记录的动作成功/失败统计。
@@ -185,7 +185,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 表：`iot_scene`（名称/描述/背景图 data URL/缩略图/画布宽高）与 `iot_scene_device`（场景 + 设备 + 百分比坐标 x/y + 标签/图标，`(scene_id, device_pk)` 唯一）。
 - 平面图以压缩后的 JPEG Data URL 存 MySQL（`MEDIUMTEXT`），不依赖文件卷；列表接口只返回缩略图，详情返回完整平面图。
 - API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
-- 控制台：`/scenes` 列表与 `/scenes/:id` 平面图（`pages/scenes/*`）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，墙体线段 + 房间矩形，百分比坐标）、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
+- 控制台：`/scenes` 列表与 `/scenes/:id` 平面图（`pages/scenes/*`）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，百分比坐标 + 1% 网格吸附、墙体端点吸附）、拖动房间/墙体、房间右下角缩放、墙体端点编辑、50%–200% 画布缩放、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
 
 ## 控制台交互约定
 

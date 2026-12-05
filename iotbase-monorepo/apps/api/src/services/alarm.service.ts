@@ -5,6 +5,11 @@ import type {
   AlarmRuleItem,
   AlarmStats,
   Paginated,
+  RuleAction,
+  RuleCondition,
+  RuleConditionLogic,
+  RuleExecutionItem,
+  RuleTestResult,
   ThingModel,
 } from '@iotbase/types';
 import { buildPaginated, formatDateTime, normalizePage, nowDateTime } from '@iotbase/utils';
@@ -28,9 +33,12 @@ import {
   sqlCountAlarmRecords,
   sqlCountAlarmsByStatus,
   sqlCountAlarmRules,
+  sqlCountRuleExecutions,
   sqlDeleteAlarmRule,
+  sqlIncrementRuleHit,
   sqlInsertAlarm,
   sqlInsertAlarmRule,
+  sqlInsertRuleExecution,
   sqlReopenAlarm,
   sqlSelectActiveAlarm,
   sqlSelectAlarmRecordById,
@@ -40,15 +48,28 @@ import {
   sqlSelectAlarmRules,
   sqlSelectEnabledRulesForProduct,
   sqlSelectRecentClearedAlarm,
+  sqlSelectRuleExecutions,
   sqlTriggerAlarm,
   sqlUpdateAlarmRule,
   type AlarmRecordRow,
   type AlarmRuleRow,
+  type RuleExecutionRow,
 } from '../sql/alarm.sql.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
+import { publishDownlink } from '../mqtt/ingest.js';
+import { commandService } from './command.service.js';
+import { deviceService } from './device.service.js';
+import { deviceGroupService } from './device-group.service.js';
 import { notifyChannelService } from './notify-channel.service.js';
 import { productService } from './product.service.js';
+import {
+  describeConditions,
+  evaluateConditions,
+  hasAlarmAction,
+  renderTemplate,
+  ruleScopeMatches,
+} from './rule-engine.js';
 
 const log = moduleLogger('alarm');
 const THRESHOLD_OPERATORS = new Set(['>', '>=', '<', '<=', '=', '!=']);
@@ -99,8 +120,31 @@ function toRule(row: AlarmRuleRow): AlarmRuleItem {
     eventLevelFilter: row.event_level_filter,
     silenceMinutes: row.silence_minutes,
     description: row.description,
+    conditions: parseJson<RuleCondition[]>(row.conditions, []),
+    conditionLogic: row.condition_logic === 'OR' ? 'OR' : 'AND',
+    actions: parseJson<RuleAction[]>(row.actions, []),
+    scopeTags: parseJson<string[]>(row.scope_tags, []),
+    scopeGroupId: row.scope_group_id,
+    forSeconds: Number(row.for_seconds) || 0,
+    hitCount: Number(row.hit_count) || 0,
+    lastTriggeredAt: row.last_triggered_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function toExecution(row: RuleExecutionRow): RuleExecutionItem {
+  return {
+    id: row.id,
+    ruleId: row.rule_id,
+    devicePk: row.device_pk,
+    deviceId: row.device_id,
+    triggerType: row.trigger_type,
+    matched: row.matched === 1,
+    detail: parseJson(row.detail, null),
+    actions: parseJson<RuleAction[]>(row.actions, []),
+    actionResult: parseJson(row.action_result, null),
+    createdAt: row.created_at,
   };
 }
 
@@ -149,22 +193,29 @@ interface NormalizedRule {
 function normalizeRuleInput(ruleType: string, input: AlarmRuleInput): NormalizedRule {
   const productId = input.productId ?? null;
   const devicePk = input.devicePk ?? null;
+  const conditions = sanitizeConditions(ruleType, input);
+  const first = conditions[0];
 
   if (ruleType === 'threshold') {
     if (!productId) throw badRequest('阈值规则必须指定产品');
-    if (!input.identifier) throw badRequest('阈值规则必须指定属性');
-    if (!input.operator || !THRESHOLD_OPERATORS.has(input.operator)) {
+    if (conditions.length === 0) throw badRequest('阈值规则至少需要一个条件');
+    if (input.operator && !THRESHOLD_OPERATORS.has(input.operator)) {
       throw badRequest('请选择合法的比较运算符');
-    }
-    if (typeof input.threshold !== 'number' || !Number.isFinite(input.threshold)) {
-      throw badRequest('请填写合法阈值');
     }
     return {
       productId,
       devicePk,
-      identifier: input.identifier,
-      operator: input.operator,
-      threshold: input.threshold,
+      identifier: input.identifier ?? first?.identifier ?? null,
+      operator:
+        (input.operator as NormalizedRule['operator']) ??
+        (first?.operator as NormalizedRule['operator']) ??
+        null,
+      threshold:
+        typeof input.threshold === 'number'
+          ? input.threshold
+          : typeof first?.value === 'number'
+            ? first.value
+            : null,
       eventLevelFilter: null,
     };
   }
@@ -197,30 +248,112 @@ function normalizeRuleInput(ruleType: string, input: AlarmRuleInput): Normalized
   throw badRequest('未知的规则类型');
 }
 
-function matchesOperator(value: number, operator: string | null, threshold: number | null): boolean {
-  if (operator === null || threshold === null) return false;
-  switch (operator) {
-    case '>':
-      return value > threshold;
-    case '>=':
-      return value >= threshold;
-    case '<':
-      return value < threshold;
-    case '<=':
-      return value <= threshold;
-    case '=':
-      return value === threshold;
-    case '!=':
-      return value !== threshold;
-    default:
-      return false;
+function sanitizeConditions(ruleType: string, input: AlarmRuleInput): RuleCondition[] {
+  if (ruleType === 'offline') return [];
+  const conditions: RuleCondition[] = [];
+  for (const item of (input.conditions ?? []).slice(0, 10)) {
+    if (!item?.identifier) continue;
+    if (!THRESHOLD_OPERATORS.has(item.operator)) continue;
+    if (item.value === undefined || item.value === null) continue;
+    conditions.push({
+      identifier: String(item.identifier).slice(0, 64),
+      operator: item.operator,
+      value: item.value,
+    });
   }
+  // 兼容旧客户端：阈值规则只传 identifier/operator/threshold 时自动合成单条件
+  if (
+    ruleType === 'threshold' &&
+    conditions.length === 0 &&
+    input.identifier &&
+    input.operator &&
+    typeof input.threshold === 'number'
+  ) {
+    conditions.push({
+      identifier: input.identifier,
+      operator: input.operator,
+      value: input.threshold,
+    });
+  }
+  return conditions;
 }
 
-function scopeMatches(rule: AlarmRuleRow, device: DeviceItem): boolean {
-  if (rule.product_id !== null && rule.product_id !== device.productId) return false;
-  if (rule.device_pk !== null && rule.device_pk !== device.id) return false;
-  return true;
+function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
+  const actions: RuleAction[] = [];
+  for (const action of (raw ?? []).slice(0, 10)) {
+    if (!action || typeof action !== 'object') continue;
+    switch (action.type) {
+      case 'alarm':
+        actions.push({
+          type: 'alarm',
+          level: action.level,
+          content: action.content?.slice(0, 255),
+        });
+        break;
+      case 'notify':
+        actions.push({
+          type: 'notify',
+          title: action.title?.slice(0, 128),
+          content: action.content?.slice(0, 1000),
+        });
+        break;
+      case 'http':
+        if (!/^https?:\/\/\S+$/i.test(action.url ?? '')) break;
+        actions.push({
+          type: 'http',
+          url: action.url.slice(0, 512),
+          method: action.method === 'PUT' ? 'PUT' : 'POST',
+          body: action.body?.slice(0, 4000),
+          headers: action.headers,
+        });
+        break;
+      case 'mqtt':
+        if (!action.topic) break;
+        actions.push({
+          type: 'mqtt',
+          topic: action.topic.slice(0, 256),
+          payload: action.payload?.slice(0, 4000),
+        });
+        break;
+      case 'command':
+        if (action.kind === 'service' && !action.identifier) break;
+        actions.push({
+          type: 'command',
+          kind: action.kind === 'service' ? 'service' : 'property-set',
+          identifier: action.identifier?.slice(0, 64),
+          params: action.params ?? {},
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return actions;
+}
+
+function sanitizeTags(raw: string[] | undefined): string[] {
+  return [...new Set((raw ?? []).map((tag) => tag.trim()).filter(Boolean))].slice(0, 20);
+}
+
+function clampForSeconds(value: number | undefined, fallback: number): number {
+  const seconds = value === undefined ? fallback : Number(value);
+  if (!Number.isFinite(seconds)) return 0;
+  return Math.min(Math.max(Math.floor(seconds), 0), 86_400);
+}
+
+function ruleRuntimeConditions(row: AlarmRuleRow): RuleCondition[] {
+  const stored = parseJson<RuleCondition[]>(row.conditions, []);
+  if (stored.length > 0) return stored;
+  if (row.rule_type === 'threshold' && row.identifier && row.operator && row.threshold !== null) {
+    return [
+      {
+        identifier: row.identifier,
+        operator: row.operator as RuleCondition['operator'],
+        value: row.threshold,
+      },
+    ];
+  }
+  return [];
 }
 
 class AlarmService {
@@ -243,6 +376,12 @@ class AlarmService {
 
   async createRule(input: AlarmRuleInput, operatorId: number): Promise<AlarmRuleItem> {
     const normalized = normalizeRuleInput(input.ruleType, input);
+    const conditions = sanitizeConditions(input.ruleType, input);
+    const actions = sanitizeActions(input.actions);
+    const scopeTags = sanitizeTags(input.scopeTags);
+    const scopeGroupId = input.scopeGroupId ?? null;
+    if (scopeGroupId !== null) await deviceGroupService.get(scopeGroupId);
+
     const at = nowDateTime();
     const fragment = sqlInsertAlarmRule({
       name: input.name,
@@ -252,6 +391,12 @@ class AlarmService {
       ...normalized,
       silenceMinutes: input.silenceMinutes ?? 5,
       description: input.description ?? null,
+      conditions: conditions.length > 0 ? JSON.stringify(conditions) : null,
+      conditionLogic: input.conditionLogic === 'OR' ? 'OR' : 'AND',
+      actions: actions.length > 0 ? JSON.stringify(actions) : null,
+      scopeTags: scopeTags.length > 0 ? JSON.stringify(scopeTags) : null,
+      scopeGroupId,
+      forSeconds: input.ruleType === 'threshold' ? clampForSeconds(input.forSeconds, 0) : 0,
       createdBy: operatorId,
       at,
     });
@@ -263,7 +408,39 @@ class AlarmService {
   async updateRule(id: number, input: AlarmRuleInput): Promise<AlarmRuleItem> {
     const existing = await db.first<AlarmRuleRow>(...toArgs(sqlSelectAlarmRuleById(id)));
     if (!existing) throw notFound('告警规则不存在');
-    const normalized = normalizeRuleInput(existing.rule_type, input);
+
+    const existingConditions = parseJson<RuleCondition[]>(existing.conditions, []);
+    const conditions =
+      input.conditions !== undefined
+        ? sanitizeConditions(existing.rule_type, input)
+        : existingConditions;
+    const actions =
+      input.actions !== undefined
+        ? sanitizeActions(input.actions)
+        : parseJson<RuleAction[]>(existing.actions, []);
+    const scopeTags =
+      input.scopeTags !== undefined
+        ? sanitizeTags(input.scopeTags)
+        : parseJson<string[]>(existing.scope_tags, []);
+    const scopeGroupId =
+      input.scopeGroupId !== undefined ? input.scopeGroupId : existing.scope_group_id;
+    if (scopeGroupId !== null) await deviceGroupService.get(scopeGroupId);
+
+    const normalized = normalizeRuleInput(existing.rule_type, {
+      ...input,
+      identifier: input.identifier ?? existing.identifier,
+      operator: input.operator ?? (existing.operator as AlarmRuleInput['operator']),
+      threshold: input.threshold ?? existing.threshold ?? undefined,
+      conditions: conditions.length > 0 ? conditions : undefined,
+    });
+    const conditionLogic =
+      input.conditionLogic ??
+      (existing.condition_logic === 'OR' ? 'OR' : 'AND');
+    const forSeconds =
+      existing.rule_type === 'threshold'
+        ? clampForSeconds(input.forSeconds, Number(existing.for_seconds) || 0)
+        : 0;
+
     const fragment = sqlUpdateAlarmRule(
       id,
       {
@@ -273,6 +450,12 @@ class AlarmService {
         ...normalized,
         silenceMinutes: input.silenceMinutes ?? existing.silence_minutes,
         description: input.description ?? null,
+        conditions: conditions.length > 0 ? JSON.stringify(conditions) : null,
+        conditionLogic,
+        actions: actions.length > 0 ? JSON.stringify(actions) : null,
+        scopeTags: scopeTags.length > 0 ? JSON.stringify(scopeTags) : null,
+        scopeGroupId,
+        forSeconds,
       },
       nowDateTime(),
     );
@@ -286,6 +469,88 @@ class AlarmService {
     const fragment = sqlDeleteAlarmRule(id);
     await db.execute(fragment.sql, fragment.params);
     await invalidateRuleCache();
+  }
+
+  /** 规则执行记录（命中后） */
+  async listExecutions(
+    ruleId: number,
+    query: { page?: number; pageSize?: number },
+  ): Promise<Paginated<RuleExecutionItem>> {
+    await this.getRule(ruleId);
+    const { page, pageSize, offset } = normalizePage(query);
+    const listFragment = sqlSelectRuleExecutions(ruleId, pageSize, offset);
+    const countFragment = sqlCountRuleExecutions(ruleId);
+    const [rows, countRow] = await Promise.all([
+      db.rows<RuleExecutionRow>(listFragment.sql, listFragment.params),
+      db.first<{ total: number }>(countFragment.sql, countFragment.params),
+    ]);
+    return buildPaginated(rows.map(toExecution), countRow?.total ?? 0, page, pageSize);
+  }
+
+  /** 规则调试：只评估条件与动作预览，不产生副作用 */
+  async testRule(
+    ruleId: number,
+    input: { params: Record<string, unknown>; devicePk?: number | null },
+  ): Promise<RuleTestResult> {
+    const rule = await this.getRule(ruleId);
+    let device: DeviceItem;
+    if (input.devicePk) {
+      device = await deviceService.get(input.devicePk);
+    } else {
+      const product = rule.productId
+        ? await productService.get(rule.productId).catch(() => null)
+        : null;
+      const at = nowDateTime();
+      device = {
+        id: 0,
+        productId: rule.productId ?? 0,
+        productKey: product?.productKey ?? 'TEST',
+        productName: product?.name ?? '测试产品',
+        deviceId: 'test-device',
+        deviceName: '测试设备',
+        status: 'inactive',
+        tags: rule.scopeTags,
+        remark: null,
+        firmwareVersion: null,
+        lastSeenAt: null,
+        groupId: rule.scopeGroupId,
+        groupName: null,
+        createdAt: at,
+        updatedAt: at,
+      };
+    }
+
+    const conditions =
+      rule.ruleType === 'offline'
+        ? []
+        : rule.conditions.length > 0
+          ? rule.conditions
+          : rule.identifier && rule.operator && rule.threshold !== null
+            ? [
+                {
+                  identifier: rule.identifier,
+                  operator: rule.operator,
+                  value: rule.threshold,
+                },
+              ]
+            : [];
+    const { matched, results } = evaluateConditions(
+      conditions,
+      rule.conditionLogic,
+      input.params,
+    );
+
+    return {
+      matched,
+      conditionLogic: rule.conditionLogic,
+      conditions: results,
+      actions: rule.actions.length > 0 ? rule.actions : [{ type: 'alarm' }],
+      detail: {
+        triggerType: rule.ruleType,
+        params: input.params,
+        device: { id: device.id, deviceId: device.deviceId, name: device.deviceName },
+      },
+    };
   }
 
   async listRecords(query: AlarmRecordListQuery): Promise<Paginated<AlarmRecordItem>> {
@@ -520,39 +785,312 @@ class AlarmService {
     });
   }
 
+  private latestValues = new Map<number, Record<string, unknown>>();
+  private lastExecutionLogAt = new Map<string, number>();
+
+  private runtimeActions(rule: AlarmRuleRow): RuleAction[] {
+    const stored = parseJson<RuleAction[]>(rule.actions, []);
+    return stored.length > 0 ? stored : [{ type: 'alarm' }];
+  }
+
+  private runtimeScopeTags(rule: AlarmRuleRow): string[] {
+    return parseJson<string[]>(rule.scope_tags, []);
+  }
+
+  private sustainKey(ruleId: number, devicePk: number): string {
+    return `rule:sustain:${ruleId}:${devicePk}`;
+  }
+
+  /** 条件持续满足 for_seconds 秒后才返回 true（每次连续命中周期只触发一次动作） */
+  private async passesSustain(rule: AlarmRuleRow, device: DeviceItem): Promise<boolean> {
+    if (rule.rule_type !== 'threshold') return true;
+    const seconds = Math.max(0, Number(rule.for_seconds) || 0);
+    if (seconds === 0) return true;
+
+    const key = this.sustainKey(rule.id, device.id);
+    const now = Date.now();
+    const state = await cache.getJson<{ since: number; fired: boolean }>(key);
+    if (!state) {
+      await cache.setJson(key, { since: now, fired: false }, seconds * 2 + 60);
+      return false;
+    }
+    if (state.fired) return false;
+    if (now - state.since >= seconds * 1000) {
+      await cache.setJson(key, { since: state.since, fired: true }, seconds * 2 + 60);
+      return true;
+    }
+    return false;
+  }
+
+  private async clearSustain(rule: AlarmRuleRow, device: DeviceItem): Promise<void> {
+    if (rule.rule_type === 'threshold') {
+      await cache.del(this.sustainKey(rule.id, device.id));
+    }
+  }
+
+  private async thresholdSource(
+    device: DeviceItem,
+    params: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    let state = this.latestValues.get(device.id);
+    if (!state) {
+      try {
+        const shadow = await deviceService.getShadow(device.id);
+        state = { ...shadow.reported };
+      } catch {
+        state = {};
+      }
+    }
+    const merged = { ...state, ...params };
+    if (this.latestValues.size > 10_000) this.latestValues.clear();
+    this.latestValues.set(device.id, merged);
+    return merged;
+  }
+
+  private async evaluateRule(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+  ): Promise<void> {
+    if (
+      !ruleScopeMatches(
+        {
+          product_id: rule.product_id,
+          device_pk: rule.device_pk,
+          scope_group_id: rule.scope_group_id,
+          scope_tags: this.runtimeScopeTags(rule),
+        },
+        device,
+      )
+    ) {
+      return;
+    }
+
+    const conditions = triggerType === 'offline' ? [] : ruleRuntimeConditions(rule);
+    const logic: RuleConditionLogic = rule.condition_logic === 'OR' ? 'OR' : 'AND';
+    const { matched, results } = evaluateConditions(conditions, logic, source);
+
+    if (!matched) {
+      if (triggerType === 'threshold') {
+        await this.clearSustain(rule, device);
+        if (hasAlarmAction(this.runtimeActions(rule))) {
+          await this.clearThresholdAlarm(rule, device);
+        }
+      }
+      return;
+    }
+
+    if (triggerType === 'threshold' && !(await this.passesSustain(rule, device))) {
+      return;
+    }
+
+    await this.executeActions(rule, device, triggerType, source, results, logic);
+  }
+
+  private async executeActions(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+  ): Promise<void> {
+    const actions = this.runtimeActions(rule);
+    const actionResults: Array<{ type: string; ok: boolean; error?: string }> = [];
+
+    for (const action of actions) {
+      try {
+        await this.executeAction(rule, device, action, triggerType, source, results, logic);
+        actionResults.push({ type: action.type, ok: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        actionResults.push({ type: action.type, ok: false, error: message });
+        log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
+      }
+    }
+
+    const at = nowDateTime();
+    try {
+      const hitFragment = sqlIncrementRuleHit(rule.id, at);
+      await db.execute(hitFragment.sql, hitFragment.params);
+
+      // 执行记录按规则+设备 5 秒节流，避免持续命中时记录表膨胀
+      const logKey = `${rule.id}:${device.id}`;
+      const now = Date.now();
+      if (now - (this.lastExecutionLogAt.get(logKey) ?? 0) >= 5_000) {
+        this.lastExecutionLogAt.set(logKey, now);
+        if (this.lastExecutionLogAt.size > 10_000) this.lastExecutionLogAt.clear();
+        const executionFragment = sqlInsertRuleExecution({
+          ruleId: rule.id,
+          devicePk: device.id,
+          deviceId: device.deviceId,
+          triggerType,
+          matched: 1,
+          detail: { triggerType, source, conditions: results, logic },
+          actions,
+          actionResult: actionResults,
+          at,
+        });
+        await db.execute(executionFragment.sql, executionFragment.params);
+      }
+    } catch (error) {
+      log.warn({ err: error, rule: rule.name }, '规则执行记录写入失败');
+    }
+  }
+
+  private async executeAction(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    action: RuleAction,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+  ): Promise<void> {
+    const at = nowDateTime();
+    const context: Record<string, unknown> = {
+      rule: { id: rule.id, name: rule.name, type: rule.rule_type },
+      device: {
+        id: device.id,
+        deviceId: device.deviceId,
+        name: device.deviceName,
+        productKey: device.productKey,
+        status: device.status,
+        tags: device.tags,
+      },
+      params: source,
+      value: results[0]?.actual ?? null,
+      conditions: results,
+      ts: at,
+    };
+
+    switch (action.type) {
+      case 'alarm': {
+        const content = action.content
+          ? renderTemplate(action.content, context)
+          : await this.buildAlarmContent(rule, device, results, logic);
+        const level = action.level ?? rule.level;
+        const numeric = results.find((item) => typeof item.actual === 'number');
+        await this.raise(
+          { ...rule, level },
+          device,
+          {
+            content,
+            value: numeric ? Number(numeric.actual) : null,
+            detail: { triggerType, source, conditions: results, logic },
+          },
+        );
+        break;
+      }
+      case 'notify': {
+        const content = action.content
+          ? renderTemplate(action.content, context)
+          : `${rule.name} 命中触发条件：${describeConditions(logic, results) || '规则触发'}`;
+        await notifyChannelService.sendCustom({
+          ruleName: rule.name,
+          title: action.title ? renderTemplate(action.title, context) : rule.name,
+          content,
+          level: rule.level,
+          device: {
+            id: device.id,
+            deviceId: device.deviceId,
+            name: device.deviceName,
+            productKey: device.productKey,
+          },
+          detail: context,
+        });
+        break;
+      }
+      case 'http': {
+        const url = renderTemplate(action.url, context);
+        if (!/^https?:\/\//i.test(url)) throw new Error('HTTP 动作地址不合法');
+        const body = action.body
+          ? renderTemplate(action.body, context)
+          : JSON.stringify({
+              rule: context.rule,
+              device: context.device,
+              params: source,
+              conditions: results,
+              occurredAt: at,
+            });
+        const response = await fetch(url, {
+          method: action.method === 'PUT' ? 'PUT' : 'POST',
+          headers: { 'Content-Type': 'application/json', ...(action.headers ?? {}) },
+          body,
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        break;
+      }
+      case 'mqtt': {
+        const topic = renderTemplate(action.topic, context);
+        const payload = action.payload
+          ? renderTemplate(action.payload, context)
+          : JSON.stringify({
+              rule: rule.name,
+              deviceId: device.deviceId,
+              params: source,
+              ts: Date.now(),
+            });
+        await publishDownlink(topic, payload);
+        break;
+      }
+      case 'command': {
+        if (action.kind === 'service') {
+          if (!action.identifier) throw new Error('服务调用缺少 serviceId');
+          await commandService.sendService(device.id, action.identifier, action.params ?? {}, 0);
+        } else {
+          await commandService.setPropertyDesired(device.id, action.params ?? {}, null);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private async buildAlarmContent(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+  ): Promise<string> {
+    if (results.length === 0) return `${rule.name}：规则触发`;
+    if (results.length === 1 && rule.identifier && rule.operator) {
+      const meta = await this.getPropertyMeta(
+        rule.product_id ?? device.productId,
+        rule.identifier,
+      );
+      const unit = meta.unit ? ` ${meta.unit}` : '';
+      return `${rule.name}：${meta.name} ${String(results[0]!.actual)}${unit} ${
+        rule.operator
+      } ${String(results[0]!.expected)}${unit}`;
+    }
+    return `${rule.name}：${describeConditions(logic, results)}`;
+  }
+
+  private async clearThresholdAlarm(rule: AlarmRuleRow, device: DeviceItem): Promise<void> {
+    const fragment = sqlClearAlarmsByRuleDevice(rule.id, device.id, true, nowDateTime());
+    const result = await db.execute(fragment.sql, fragment.params);
+    if (result.affectedRows > 0) {
+      events.emit(PlatformEvents.ALARM_CLEARED, {
+        ruleId: rule.id,
+        devicePk: device.id,
+        auto: true,
+      });
+    }
+  }
+
   private async onPropertyReported(payload: PropertyReportedPayload): Promise<void> {
     const { device, params } = payload;
     const rules = (await this.getEnabledRules(device.productId)).filter(
-      (rule) =>
-        rule.rule_type === 'threshold' &&
-        rule.identifier &&
-        Object.prototype.hasOwnProperty.call(params, rule.identifier) &&
-        scopeMatches(rule, device),
+      (rule) => rule.rule_type === 'threshold',
     );
-    const at = nowDateTime();
+    if (rules.length === 0) return;
+    const source = await this.thresholdSource(device, params);
     for (const rule of rules) {
-      const value = Number(params[rule.identifier!]);
-      if (!Number.isFinite(value)) continue;
-      const matched = matchesOperator(value, rule.operator, rule.threshold);
-      const meta = await this.getPropertyMeta(device.productId, rule.identifier!);
-      if (matched) {
-        const unit = meta.unit ? ` ${meta.unit}` : '';
-        await this.raise(rule, device, {
-          content: `${rule.name}：${meta.name} ${value}${unit} ${rule.operator} ${rule.threshold}${unit}`,
-          value,
-          detail: { identifier: rule.identifier, value, operator: rule.operator, threshold: rule.threshold },
-        });
-      } else {
-        const fragment = sqlClearAlarmsByRuleDevice(rule.id, device.id, true, at);
-        const result = await db.execute(fragment.sql, fragment.params);
-        if (result.affectedRows > 0) {
-          events.emit(PlatformEvents.ALARM_CLEARED, {
-            ruleId: rule.id,
-            devicePk: device.id,
-            auto: true,
-          });
-        }
-      }
+      await this.evaluateRule(rule, device, 'threshold', source);
     }
   }
 
@@ -562,27 +1100,24 @@ class AlarmService {
       (rule) =>
         rule.rule_type === 'event' &&
         rule.identifier === eventId &&
-        (!rule.event_level_filter || rule.event_level_filter === level) &&
-        scopeMatches(rule, device),
+        (!rule.event_level_filter || rule.event_level_filter === level),
     );
     for (const rule of rules) {
-      await this.raise(rule, device, {
-        content: `${rule.name}：设备上报事件「${eventId}」`,
-        value: null,
-        detail: { eventId, params, level },
+      await this.evaluateRule(rule, device, 'event', {
+        ...params,
+        eventId,
+        eventLevel: level,
       });
     }
   }
 
   private async onDeviceOffline(device: DeviceItem): Promise<void> {
     const rules = (await this.getEnabledRules(device.productId)).filter(
-      (rule) => rule.rule_type === 'offline' && scopeMatches(rule, device),
+      (rule) => rule.rule_type === 'offline',
     );
     for (const rule of rules) {
-      await this.raise(rule, device, {
-        content: `${rule.name}：设备离线（最后活跃 ${device.lastSeenAt ?? '未知'}）`,
-        value: null,
-        detail: { lastSeenAt: device.lastSeenAt },
+      await this.evaluateRule(rule, device, 'offline', {
+        lastSeenAt: device.lastSeenAt,
       });
     }
   }

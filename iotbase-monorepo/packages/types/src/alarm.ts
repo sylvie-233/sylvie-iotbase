@@ -10,6 +10,28 @@ export const ThresholdOperator = {
 } as const;
 export type ThresholdOperator = (typeof ThresholdOperator)[keyof typeof ThresholdOperator];
 
+/** 规则条件：属性 / 事件参数比较 */
+export interface RuleCondition {
+  identifier: string;
+  operator: ThresholdOperator;
+  value: number | string | boolean;
+}
+
+export type RuleConditionLogic = 'AND' | 'OR';
+
+/** 规则动作 */
+export type RuleAction =
+  | { type: 'alarm'; level?: AlarmLevel; content?: string }
+  | { type: 'notify'; title?: string; content?: string }
+  | { type: 'http'; url: string; method?: 'POST' | 'PUT'; body?: string; headers?: Record<string, string> }
+  | { type: 'mqtt'; topic: string; payload?: string }
+  | {
+      type: 'command';
+      kind: 'service' | 'property-set';
+      identifier?: string;
+      params?: Record<string, unknown>;
+    };
+
 export interface AlarmRuleItem {
   id: number;
   name: string;
@@ -26,6 +48,17 @@ export interface AlarmRuleItem {
   eventLevelFilter: string | null;
   silenceMinutes: number;
   description: string | null;
+  /** 多条件（为空时回退到 identifier/operator/threshold） */
+  conditions: RuleCondition[];
+  conditionLogic: RuleConditionLogic;
+  /** 动作列表（为空时默认触发告警） */
+  actions: RuleAction[];
+  scopeTags: string[];
+  scopeGroupId: number | null;
+  /** 条件持续满足 N 秒后才触发（仅阈值规则） */
+  forSeconds: number;
+  hitCount: number;
+  lastTriggeredAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,6 +76,42 @@ export interface AlarmRuleInput {
   eventLevelFilter?: string | null;
   silenceMinutes?: number;
   description?: string | null;
+  conditions?: RuleCondition[];
+  conditionLogic?: RuleConditionLogic;
+  actions?: RuleAction[];
+  scopeTags?: string[];
+  scopeGroupId?: number | null;
+  forSeconds?: number;
+}
+
+/** 规则执行记录（命中后） */
+export interface RuleExecutionItem {
+  id: number;
+  ruleId: number;
+  devicePk: number;
+  deviceId: string;
+  triggerType: string;
+  matched: boolean;
+  detail: unknown;
+  actions: RuleAction[];
+  actionResult: unknown;
+  createdAt: string;
+}
+
+export interface RuleConditionResult {
+  identifier: string;
+  operator: string;
+  expected: unknown;
+  actual: unknown;
+  passed: boolean;
+}
+
+export interface RuleTestResult {
+  matched: boolean;
+  conditionLogic: RuleConditionLogic;
+  conditions: RuleConditionResult[];
+  actions: RuleAction[];
+  detail: unknown;
 }
 
 export interface AlarmRecordItem {

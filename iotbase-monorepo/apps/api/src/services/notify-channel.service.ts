@@ -180,6 +180,34 @@ class NotifyChannelService {
     await db.execute(fragment.sql, fragment.params);
   }
 
+  /** 规则动作触发的自定义通知（不依赖告警记录） */
+  async sendCustom(input: {
+    ruleName: string;
+    title?: string;
+    content: string;
+    level: string;
+    device?: { id: number; deviceId: string; name: string; productKey: string };
+    detail?: unknown;
+  }): Promise<void> {
+    await this.notifyAlarm({
+      alarmId: 0,
+      ruleId: 0,
+      ruleName: input.title ?? input.ruleName,
+      ruleType: 'rule',
+      level: input.level,
+      content: input.content,
+      value: null,
+      detail: input.detail ?? null,
+      occurredAt: nowDateTime(),
+      device: input.device ?? {
+        id: 0,
+        deviceId: '-',
+        name: '规则引擎',
+        productKey: '-',
+      },
+    });
+  }
+
   /** 发送一条测试消息，返回实际 HTTP 结果供界面展示 */
   async test(id: number): Promise<{ ok: boolean; status: number; message: string }> {
     const channel = await this.get(id);

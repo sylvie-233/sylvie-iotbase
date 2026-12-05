@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { apiResponseSchema } from '../utils/response.js';
+import { ruleActionSchema, ruleConditionSchema } from './alarm.schema.js';
 import {
   thingEventSchema,
   thingPropertySchema,
@@ -237,8 +238,45 @@ export const alarmRuleSchema = z.object({
   eventLevelFilter: z.string().nullable(),
   silenceMinutes: z.number(),
   description: z.string().nullable(),
+  conditions: z.array(ruleConditionSchema),
+  conditionLogic: z.enum(['AND', 'OR']),
+  actions: z.array(ruleActionSchema),
+  scopeTags: z.array(z.string()),
+  scopeGroupId: z.number().nullable(),
+  forSeconds: z.number(),
+  hitCount: z.number(),
+  lastTriggeredAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+});
+
+export const ruleExecutionSchema = z.object({
+  id: z.number(),
+  ruleId: z.number(),
+  devicePk: z.number(),
+  deviceId: z.string(),
+  triggerType: z.string(),
+  matched: z.boolean(),
+  detail: z.any(),
+  actions: z.array(ruleActionSchema),
+  actionResult: z.any(),
+  createdAt: z.string(),
+});
+
+export const ruleTestResultSchema = z.object({
+  matched: z.boolean(),
+  conditionLogic: z.enum(['AND', 'OR']),
+  conditions: z.array(
+    z.object({
+      identifier: z.string(),
+      operator: z.string(),
+      expected: z.any(),
+      actual: z.any(),
+      passed: z.boolean(),
+    }),
+  ),
+  actions: z.array(ruleActionSchema),
+  detail: z.any(),
 });
 
 export const alarmRecordSchema = z.object({

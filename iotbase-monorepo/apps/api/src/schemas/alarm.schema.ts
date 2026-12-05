@@ -6,6 +6,47 @@ export const alarmStatusEnum = z.enum(['active', 'acknowledged', 'cleared']);
 export const thresholdOperatorEnum = z.enum(['>', '>=', '<', '<=', '=', '!=']);
 export const eventLevelFilterEnum = z.enum(['info', 'warn', 'error']);
 
+export const ruleConditionSchema = z.object({
+  identifier: z.string().min(1, '条件标识符不能为空').max(64),
+  operator: thresholdOperatorEnum,
+  value: z.union([z.number(), z.string().max(128), z.boolean()]),
+});
+
+export const ruleActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('alarm'),
+    level: alarmLevelEnum.optional(),
+    content: z.string().max(255).optional(),
+  }),
+  z.object({
+    type: z.literal('notify'),
+    title: z.string().max(128).optional(),
+    content: z.string().max(1000).optional(),
+  }),
+  z.object({
+    type: z.literal('http'),
+    url: z
+      .string()
+      .min(1)
+      .max(512)
+      .regex(/^https?:\/\/\S+$/i, 'Webhook 地址必须是合法的 http(s) URL'),
+    method: z.enum(['POST', 'PUT']).optional(),
+    body: z.string().max(4000).optional(),
+    headers: z.record(z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal('mqtt'),
+    topic: z.string().min(1).max(256),
+    payload: z.string().max(4000).optional(),
+  }),
+  z.object({
+    type: z.literal('command'),
+    kind: z.enum(['service', 'property-set']),
+    identifier: z.string().max(64).optional(),
+    params: z.record(z.unknown()).optional(),
+  }),
+]);
+
 export const alarmRuleInputSchema = z.object({
   name: z.string().min(1, '请输入规则名称').max(64),
   ruleType: alarmRuleTypeEnum,
@@ -19,6 +60,22 @@ export const alarmRuleInputSchema = z.object({
   eventLevelFilter: eventLevelFilterEnum.nullish(),
   silenceMinutes: z.number().int().min(0).max(1440).optional(),
   description: z.string().max(255).nullish(),
+  conditions: z.array(ruleConditionSchema).max(10).optional(),
+  conditionLogic: z.enum(['AND', 'OR']).optional(),
+  actions: z.array(ruleActionSchema).max(10).optional(),
+  scopeTags: z.array(z.string().min(1).max(32)).max(20).optional(),
+  scopeGroupId: z.number().int().positive().nullish(),
+  forSeconds: z.number().int().min(0).max(86_400).optional(),
+});
+
+export const ruleExecutionQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+export const ruleTestSchema = z.object({
+  params: z.record(z.unknown()).default({}),
+  devicePk: z.number().int().positive().nullish(),
 });
 
 export const alarmRuleQuerySchema = z.object({

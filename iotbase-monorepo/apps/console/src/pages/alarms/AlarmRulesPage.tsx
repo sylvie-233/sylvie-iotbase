@@ -6,9 +6,12 @@ import type {
   AlarmLevel,
   AlarmRuleItem,
   AlarmRuleType,
+  DeviceGroupItem,
   DeviceItem,
   Paginated,
   ProductDetail,
+  RuleExecutionItem,
+  RuleTestResult,
   ThingModel,
 } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
@@ -47,6 +50,12 @@ interface RuleFormState {
   eventLevelFilter: string;
   silenceMinutes: string;
   description: string;
+  conditionsJson: string;
+  conditionLogic: 'AND' | 'OR';
+  actionsJson: string;
+  scopeTags: string;
+  scopeGroupId: string;
+  forSeconds: string;
 }
 
 const emptyForm: RuleFormState = {
@@ -62,9 +71,30 @@ const emptyForm: RuleFormState = {
   eventLevelFilter: '',
   silenceMinutes: '5',
   description: '',
+  conditionsJson: '[]',
+  conditionLogic: 'AND',
+  actionsJson: '[]',
+  scopeTags: '',
+  scopeGroupId: '',
+  forSeconds: '0',
+};
+
+const actionLabel: Record<string, string> = {
+  alarm: '告警',
+  notify: '通知',
+  http: 'HTTP',
+  mqtt: 'MQTT',
+  command: '指令',
 };
 
 function conditionText(rule: AlarmRuleItem): string {
+  if (rule.conditions.length > 1) {
+    return `${rule.conditions.length} 个条件（${rule.conditionLogic}）`;
+  }
+  if (rule.conditions.length === 1) {
+    const condition = rule.conditions[0]!;
+    return `${condition.identifier} ${condition.operator} ${condition.value}`;
+  }
   if (rule.ruleType === 'threshold') {
     return `${rule.identifier} ${rule.operator} ${rule.threshold}`;
   }
@@ -72,6 +102,11 @@ function conditionText(rule: AlarmRuleItem): string {
     return `事件 ${rule.identifier}${rule.eventLevelFilter ? `（${rule.eventLevelFilter}）` : ''}`;
   }
   return '设备离线即触发';
+}
+
+function actionText(rule: AlarmRuleItem): string {
+  if (rule.actions.length === 0) return '告警';
+  return rule.actions.map((action) => actionLabel[action.type] ?? action.type).join(' / ');
 }
 
 function RuleFormModal({
@@ -100,6 +135,10 @@ function RuleFormModal({
   );
   const { data: model } = useSWR<ThingModel>(
     open && needsModel ? `/products/${productId}/thing-model` : null,
+    fetcher,
+  );
+  const { data: groupsData } = useSWR<DeviceGroupItem[]>(
+    open ? '/device-groups' : null,
     fetcher,
   );
 
@@ -132,6 +171,12 @@ function RuleFormModal({
             eventLevelFilter: rule.eventLevelFilter ?? '',
             silenceMinutes: String(rule.silenceMinutes),
             description: rule.description ?? '',
+            conditionsJson: JSON.stringify(rule.conditions ?? [], null, 2),
+            conditionLogic: rule.conditionLogic ?? 'AND',
+            actionsJson: JSON.stringify(rule.actions ?? [], null, 2),
+            scopeTags: (rule.scopeTags ?? []).join(', '),
+            scopeGroupId: rule.scopeGroupId ? String(rule.scopeGroupId) : '',
+            forSeconds: String(rule.forSeconds ?? 0),
           }
         : {
             ...emptyForm,
@@ -164,6 +209,19 @@ function RuleFormModal({
       return;
     }
 
+    let conditions: unknown;
+    let actions: unknown;
+    try {
+      conditions = JSON.parse(form.conditionsJson || '[]');
+      actions = JSON.parse(form.actionsJson || '[]');
+      if (!Array.isArray(conditions) || !Array.isArray(actions)) {
+        throw new Error('必须为数组');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? `高级配置 JSON 不正确：${err.message}` : '高级配置 JSON 不正确');
+      return;
+    }
+
     const body = {
       name: form.name,
       ruleType: form.ruleType,
@@ -180,6 +238,15 @@ function RuleFormModal({
       silenceMinutes:
         form.silenceMinutes === '' ? 5 : Number(form.silenceMinutes),
       description: form.description || null,
+      conditions,
+      conditionLogic: form.conditionLogic,
+      actions,
+      scopeTags: form.scopeTags
+        .split(/[,，]/)
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      scopeGroupId: form.scopeGroupId ? Number(form.scopeGroupId) : null,
+      forSeconds: Number(form.forSeconds) || 0,
     };
 
     setSubmitting(true);
@@ -205,7 +272,7 @@ function RuleFormModal({
       open={open}
       title={rule ? `编辑规则 · ${rule.name}` : '新建告警规则'}
       description="阈值规则随属性上报实时评估，事件规则在设备上报事件时触发，离线规则在设备断开时触发。"
-      width="max-w-[620px]"
+      width="max-w-[760px]"
       onClose={onClose}
       footer={
         <>
@@ -408,12 +475,295 @@ function RuleFormModal({
           />
         </div>
 
+        <details className="rounded-xs border border-mist-200 bg-mist-50/40 px-3 py-2">
+          <summary className="cursor-pointer select-none text-[12px] font-medium text-ink-900">
+            高级配置（多条件 / 动作 / 作用域）
+          </summary>
+          <div className="mt-3 space-y-3">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="label">条件逻辑</label>
+                <select
+                  className="input"
+                  value={form.conditionLogic}
+                  onChange={(event) =>
+                    setForm({ ...form, conditionLogic: event.target.value as 'AND' | 'OR' })
+                  }
+                >
+                  <option value="AND">AND（全部满足）</option>
+                  <option value="OR">OR（任一满足）</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">设备分组</label>
+                <select
+                  className="input"
+                  value={form.scopeGroupId}
+                  onChange={(event) => setForm({ ...form, scopeGroupId: event.target.value })}
+                >
+                  <option value="">不限分组</option>
+                  {(groupsData ?? []).map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">持续触发（秒）</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={86400}
+                  value={form.forSeconds}
+                  onChange={(event) => setForm({ ...form, forSeconds: event.target.value })}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label">
+                标签作用域 <span className="font-normal text-slate-400">（逗号分隔，任一命中）</span>
+              </label>
+              <input
+                className="input"
+                value={form.scopeTags}
+                onChange={(event) => setForm({ ...form, scopeTags: event.target.value })}
+                placeholder="车间A, 重点设备"
+              />
+            </div>
+            <div>
+              <label className="label">条件数组（JSON）</label>
+              <textarea
+                className="input h-[92px] resize-y py-2 font-mono text-[11px]"
+                value={form.conditionsJson}
+                onChange={(event) => setForm({ ...form, conditionsJson: event.target.value })}
+                spellCheck={false}
+                placeholder='[{"identifier":"temperature","operator":">","value":30}]'
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                留空数组时使用上方的单条件；多个条件按「条件逻辑」组合。
+              </p>
+            </div>
+            <div>
+              <label className="label">动作数组（JSON）</label>
+              <textarea
+                className="input h-[120px] resize-y py-2 font-mono text-[11px]"
+                value={form.actionsJson}
+                onChange={(event) => setForm({ ...form, actionsJson: event.target.value })}
+                spellCheck={false}
+                placeholder='[{"type":"alarm"},{"type":"http","url":"https://example.com/hook"}]'
+              />
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                支持 alarm / notify / http / mqtt / command；留空数组时默认触发告警。
+              </p>
+            </div>
+          </div>
+        </details>
+
         {error && (
           <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
             {error}
           </div>
         )}
       </form>
+    </Modal>
+  );
+}
+
+function RuleTestModal({
+  rule,
+  onClose,
+}: {
+  rule: AlarmRuleItem | null;
+  onClose: () => void;
+}) {
+  const [paramsText, setParamsText] = useState('{}');
+  const [result, setResult] = useState<RuleTestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!rule) return;
+    setParamsText('{\n  \n}');
+    setResult(null);
+    setError(null);
+  }, [rule]);
+
+  async function run(): Promise<void> {
+    if (!rule) return;
+    let params: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(paramsText) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('必须为对象');
+      }
+      params = parsed as Record<string, unknown>;
+    } catch (err) {
+      setError(err instanceof Error ? `参数 JSON 不正确：${err.message}` : '参数 JSON 不正确');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiRequest<RuleTestResult>(`/alarm-rules/${rule.id}/test`, {
+        method: 'POST',
+        body: { params },
+      });
+      setResult(data);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '调试失败');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={Boolean(rule)}
+      title={`规则调试 · ${rule?.name ?? ''}`}
+      description="只评估条件并预览动作，不会创建告警或执行动作。"
+      width="max-w-[680px]"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={onClose} disabled={loading}>
+            关闭
+          </button>
+          <button className="btn btn-primary" onClick={() => void run()} disabled={loading}>
+            {loading ? '评估中…' : '运行调试'}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <label className="label">模拟上报参数（JSON）</label>
+          <textarea
+            className="input h-[120px] resize-y py-2 font-mono text-[11px]"
+            value={paramsText}
+            onChange={(event) => setParamsText(event.target.value)}
+            spellCheck={false}
+          />
+          <p className="mt-1 text-[11px] text-slate-400">
+            阈值规则按键值评估属性；事件规则可同时传入 eventId / eventLevel。
+          </p>
+        </div>
+
+        {error && (
+          <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
+            {error}
+          </div>
+        )}
+
+        {result && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Badge tone={result.matched ? 'teal' : 'slate'}>
+                {result.matched ? '条件命中' : '条件未命中'}
+              </Badge>
+              <span className="text-[11px] text-slate-400">逻辑：{result.conditionLogic}</span>
+            </div>
+            {result.conditions.length > 0 && (
+              <div className="overflow-x-auto rounded-xs border border-mist-200">
+                <table className="hairline-table">
+                  <thead>
+                    <tr>
+                      <th>标识符</th>
+                      <th>实际值</th>
+                      <th>条件</th>
+                      <th>结果</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.conditions.map((condition, index) => (
+                      <tr key={`${condition.identifier}-${index}`}>
+                        <td className="font-mono text-[11px]">{condition.identifier}</td>
+                        <td className="font-mono text-[11px]">
+                          {JSON.stringify(condition.actual)}
+                        </td>
+                        <td className="font-mono text-[11px]">
+                          {condition.operator} {JSON.stringify(condition.expected)}
+                        </td>
+                        <td>
+                          <Badge tone={condition.passed ? 'teal' : 'coral'}>
+                            {condition.passed ? '通过' : '未通过'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div>
+              <div className="mb-1 text-[11px] text-slate-400">命中后的动作预览</div>
+              <pre className="max-h-[180px] overflow-auto rounded-xs bg-mist-50 px-3 py-2 font-mono text-[11px] text-slate-600">
+                {JSON.stringify(result.actions, null, 2)}
+              </pre>
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function RuleExecutionsModal({
+  rule,
+  onClose,
+}: {
+  rule: AlarmRuleItem | null;
+  onClose: () => void;
+}) {
+  const { data, isLoading, error } = useSWR<Paginated<RuleExecutionItem>>(
+    rule ? `/alarm-rules/${rule.id}/executions?page=1&pageSize=20` : null,
+    fetcher,
+  );
+
+  return (
+    <Modal
+      open={Boolean(rule)}
+      title={`执行记录 · ${rule?.name ?? ''}`}
+      description="记录命中后的动作执行结果（同一规则+设备 5 秒节流）。"
+      width="max-w-[760px]"
+      onClose={onClose}
+      footer={
+        <button className="btn btn-ghost" onClick={onClose}>
+          关闭
+        </button>
+      }
+    >
+      {error ? (
+        <p className="text-[12px] text-coral-600">加载失败：{error.message}</p>
+      ) : isLoading ? (
+        <p className="text-[12px] text-slate-400">正在加载执行记录…</p>
+      ) : (data?.list.length ?? 0) === 0 ? (
+        <p className="py-6 text-center text-[12px] text-slate-400">暂无执行记录</p>
+      ) : (
+        <div className="max-h-[460px] divide-y divide-mist-100 overflow-y-auto">
+          {data?.list.map((execution) => (
+            <div key={execution.id} className="py-3">
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <span className="data-num text-slate-600">{execution.createdAt}</span>
+                <Badge tone="slate">{execution.triggerType}</Badge>
+                <span className="text-slate-400">{execution.deviceId}</span>
+              </div>
+              <pre className="mt-1.5 max-h-[140px] overflow-auto rounded-xs bg-mist-50 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-slate-600">
+                {JSON.stringify(
+                  {
+                    detail: execution.detail,
+                    actions: execution.actions,
+                    result: execution.actionResult,
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
     </Modal>
   );
 }
@@ -444,6 +794,8 @@ export function AlarmRulesPage() {
   const [editing, setEditing] = useState<AlarmRuleItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AlarmRuleItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [testTarget, setTestTarget] = useState<AlarmRuleItem | null>(null);
+  const [executionsTarget, setExecutionsTarget] = useState<AlarmRuleItem | null>(null);
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -559,6 +911,7 @@ export function AlarmRulesPage() {
                 <th>级别</th>
                 <th>作用范围</th>
                 <th>触发条件</th>
+                <th>动作</th>
                 <th>状态</th>
                 <th className="text-right">操作</th>
               </tr>
@@ -566,14 +919,14 @@ export function AlarmRulesPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     正在加载规则…
                   </td>
                 </tr>
               )}
               {!isLoading && (data?.list.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <EmptyState
                       icon={<BellRing size={16} />}
                       title="暂无告警规则"
@@ -621,6 +974,7 @@ export function AlarmRulesPage() {
                   <td className="font-mono text-[12px] text-slate-600">
                     {conditionText(rule)}
                   </td>
+                  <td className="text-[12px] text-slate-600">{actionText(rule)}</td>
                   <td>
                     <Badge tone={rule.enabled ? 'teal' : 'slate'}>
                       {rule.enabled ? '已启用' : '已停用'}
@@ -628,6 +982,18 @@ export function AlarmRulesPage() {
                   </td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
+                      <button
+                        className="rounded-xs px-2 py-1 text-[12px] text-slate-600 hover:bg-mist-50"
+                        onClick={() => setTestTarget(rule)}
+                      >
+                        测试
+                      </button>
+                      <button
+                        className="rounded-xs px-2 py-1 text-[12px] text-slate-600 hover:bg-mist-50"
+                        onClick={() => setExecutionsTarget(rule)}
+                      >
+                        记录
+                      </button>
                       {canManage && (
                         <>
                           <button
@@ -669,6 +1035,12 @@ export function AlarmRulesPage() {
         products={productsData?.list ?? []}
         onClose={() => setFormOpen(false)}
         onSaved={() => void mutate()}
+      />
+
+      <RuleTestModal rule={testTarget} onClose={() => setTestTarget(null)} />
+      <RuleExecutionsModal
+        rule={executionsTarget}
+        onClose={() => setExecutionsTarget(null)}
       />
 
       <ConfirmDialog

@@ -15,6 +15,14 @@ export interface AlarmRuleRow {
   event_level_filter: string | null;
   silence_minutes: number;
   description: string | null;
+  conditions: unknown;
+  condition_logic: string;
+  actions: unknown;
+  scope_tags: unknown;
+  scope_group_id: number | null;
+  for_seconds: number;
+  hit_count: number;
+  last_triggered_at: string | null;
   created_by: number | null;
   created_at: string;
   updated_at: string;
@@ -128,13 +136,20 @@ export const sqlInsertAlarmRule = (input: {
   eventLevelFilter: string | null;
   silenceMinutes: number;
   description: string | null;
+  conditions: string | null;
+  conditionLogic: string;
+  actions: string | null;
+  scopeTags: string | null;
+  scopeGroupId: number | null;
+  forSeconds: number;
   createdBy: number | null;
   at: string;
 }): SqlFragment => ({
   sql: `INSERT INTO iot_alarm_rule
         (name, rule_type, level, enabled, product_id, device_pk, identifier, operator, threshold,
-         event_level_filter, silence_minutes, description, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         event_level_filter, silence_minutes, description, conditions, condition_logic, actions,
+         scope_tags, scope_group_id, for_seconds, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   params: [
     input.name,
     input.ruleType,
@@ -148,6 +163,12 @@ export const sqlInsertAlarmRule = (input: {
     input.eventLevelFilter,
     input.silenceMinutes,
     input.description,
+    input.conditions,
+    input.conditionLogic,
+    input.actions,
+    input.scopeTags,
+    input.scopeGroupId,
+    input.forSeconds,
     input.createdBy,
     input.at,
     input.at,
@@ -168,12 +189,20 @@ export const sqlUpdateAlarmRule = (
     eventLevelFilter: string | null;
     silenceMinutes: number;
     description: string | null;
+    conditions: string | null;
+    conditionLogic: string;
+    actions: string | null;
+    scopeTags: string | null;
+    scopeGroupId: number | null;
+    forSeconds: number;
   },
   at: string,
 ): SqlFragment => ({
   sql: `UPDATE iot_alarm_rule SET
           name = ?, level = ?, enabled = ?, product_id = ?, device_pk = ?, identifier = ?,
-          operator = ?, threshold = ?, event_level_filter = ?, silence_minutes = ?, description = ?, updated_at = ?
+          operator = ?, threshold = ?, event_level_filter = ?, silence_minutes = ?, description = ?,
+          conditions = ?, condition_logic = ?, actions = ?, scope_tags = ?, scope_group_id = ?,
+          for_seconds = ?, updated_at = ?
         WHERE id = ?`,
   params: [
     input.name,
@@ -187,6 +216,12 @@ export const sqlUpdateAlarmRule = (
     input.eventLevelFilter,
     input.silenceMinutes,
     input.description,
+    input.conditions,
+    input.conditionLogic,
+    input.actions,
+    input.scopeTags,
+    input.scopeGroupId,
+    input.forSeconds,
     at,
     id,
   ],
@@ -448,3 +483,64 @@ export const sqlBatchClearAlarms = (
     params: [at, userId, at, ...ids],
   };
 };
+
+export interface RuleExecutionRow {
+  id: number;
+  rule_id: number;
+  device_pk: number;
+  device_id: string;
+  trigger_type: string;
+  matched: number;
+  detail: unknown;
+  actions: unknown;
+  action_result: unknown;
+  created_at: string;
+}
+
+export const sqlInsertRuleExecution = (input: {
+  ruleId: number;
+  devicePk: number;
+  deviceId: string;
+  triggerType: string;
+  matched: number;
+  detail: unknown;
+  actions: unknown;
+  actionResult: unknown;
+  at: string;
+}): SqlFragment => ({
+  sql: `INSERT INTO iot_rule_execution
+        (rule_id, device_pk, device_id, trigger_type, matched, detail, actions, action_result, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  params: [
+    input.ruleId,
+    input.devicePk,
+    input.deviceId,
+    input.triggerType,
+    input.matched,
+    input.detail === null || input.detail === undefined ? null : JSON.stringify(input.detail),
+    input.actions === null || input.actions === undefined ? null : JSON.stringify(input.actions),
+    input.actionResult === null || input.actionResult === undefined
+      ? null
+      : JSON.stringify(input.actionResult),
+    input.at,
+  ],
+});
+
+export const sqlSelectRuleExecutions = (
+  ruleId: number,
+  limit: number,
+  offset: number,
+): SqlFragment => ({
+  sql: 'SELECT * FROM iot_rule_execution WHERE rule_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+  params: [ruleId, limit, offset],
+});
+
+export const sqlCountRuleExecutions = (ruleId: number): SqlFragment => ({
+  sql: 'SELECT COUNT(*) AS total FROM iot_rule_execution WHERE rule_id = ?',
+  params: [ruleId],
+});
+
+export const sqlIncrementRuleHit = (ruleId: number, at: string): SqlFragment => ({
+  sql: 'UPDATE iot_alarm_rule SET hit_count = hit_count + 1, last_triggered_at = ? WHERE id = ?',
+  params: [at, ruleId],
+});

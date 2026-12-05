@@ -8,12 +8,16 @@ import {
   alarmRecordQuerySchema,
   alarmRuleInputSchema,
   alarmRuleQuerySchema,
+  ruleExecutionQuerySchema,
+  ruleTestSchema,
 } from '../schemas/alarm.schema.js';
 import {
   alarmRecordSchema,
   alarmRuleSchema,
   alarmStatsSchema,
   paginatedSchema,
+  ruleExecutionSchema,
+  ruleTestResultSchema,
 } from '../schemas/models.js';
 import { alarmService } from '../services/alarm.service.js';
 import { nowDateTime } from '@iotbase/utils';
@@ -71,6 +75,43 @@ const updateRuleRoute = createRoute({
     200: {
       description: '更新成功',
       content: { 'application/json': { schema: apiResponseSchema(alarmRuleSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const ruleExecutionsRoute = createRoute({
+  method: 'get',
+  path: '/api/alarm-rules/{id}/executions',
+  tags: ['告警'],
+  summary: '规则执行记录（命中后）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  request: { params: alarmIdParamSchema, query: ruleExecutionQuerySchema },
+  responses: {
+    200: {
+      description: '执行记录分页列表',
+      content: { 'application/json': { schema: paginatedSchema(ruleExecutionSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const testRuleRoute = createRoute({
+  method: 'post',
+  path: '/api/alarm-rules/{id}/test',
+  tags: ['告警'],
+  summary: '规则调试（只评估条件，不执行动作）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  request: {
+    params: alarmIdParamSchema,
+    body: { content: { 'application/json': { schema: ruleTestSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '调试结果',
+      content: { 'application/json': { schema: apiResponseSchema(ruleTestResultSchema) } },
     },
     ...ErrorResponses,
   },
@@ -236,6 +277,20 @@ export function registerAlarmRoutes(app: App): void {
     const input = c.req.valid('json');
     const rule = await alarmService.updateRule(Number(id), input);
     return c.json(okBody(rule, '规则已更新'), 200);
+  });
+
+  app.openapi(ruleExecutionsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const query = c.req.valid('query');
+    const result = await alarmService.listExecutions(Number(id), query);
+    return c.json(okBody(result), 200);
+  });
+
+  app.openapi(testRuleRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const input = c.req.valid('json');
+    const result = await alarmService.testRule(Number(id), input);
+    return c.json(okBody(result), 200);
   });
 
   app.openapi(deleteRuleRoute, async (c) => {

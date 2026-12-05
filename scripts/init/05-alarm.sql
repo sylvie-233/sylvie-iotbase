@@ -15,6 +15,14 @@ CREATE TABLE IF NOT EXISTS iot_alarm_rule (
   event_level_filter VARCHAR(16) DEFAULT NULL,
   silence_minutes INT NOT NULL DEFAULT 5,
   description VARCHAR(255) DEFAULT NULL,
+  conditions JSON DEFAULT NULL COMMENT '多条件数组',
+  condition_logic VARCHAR(8) NOT NULL DEFAULT 'AND' COMMENT 'AND / OR',
+  actions JSON DEFAULT NULL COMMENT '动作数组；空表示告警',
+  scope_tags JSON DEFAULT NULL COMMENT '标签作用域（任一命中）',
+  scope_group_id BIGINT UNSIGNED DEFAULT NULL COMMENT '设备分组作用域',
+  for_seconds INT NOT NULL DEFAULT 0 COMMENT '条件持续 N 秒后触发',
+  hit_count BIGINT NOT NULL DEFAULT 0,
+  last_triggered_at DATETIME DEFAULT NULL,
   created_by BIGINT UNSIGNED DEFAULT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -53,3 +61,19 @@ CREATE TABLE IF NOT EXISTS iot_alarm_record (
   KEY idx_device_pk (device_pk),
   KEY idx_rule_device (rule_id, device_pk, status)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '告警台账';
+
+CREATE TABLE IF NOT EXISTS iot_rule_execution (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  rule_id BIGINT UNSIGNED NOT NULL,
+  device_pk BIGINT UNSIGNED NOT NULL,
+  device_id VARCHAR(32) NOT NULL,
+  trigger_type VARCHAR(16) NOT NULL,
+  matched TINYINT NOT NULL DEFAULT 1,
+  detail JSON DEFAULT NULL,
+  actions JSON DEFAULT NULL,
+  action_result JSON DEFAULT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_rule_time (rule_id, id),
+  KEY idx_device (device_pk)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '规则执行记录';

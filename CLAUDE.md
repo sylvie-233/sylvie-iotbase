@@ -96,6 +96,7 @@ pnpm dev                      # api:3000 · console:3001
 ## MQTT 接入与时序数据
 
 - EMQX 回调接口在 `/internal/emqx/auth` 与 `/internal/emqx/acl`（不走 JWT），校验 `x-emqx-token`（`EMQX_CALLBACK_TOKEN`，与 emqx.conf 一致）。服务账号 `MQTT_USERNAME/MQTT_PASSWORD` 认证为超管并放行全部主题；设备只允许 `iot/{productKey}/{deviceId}/thing/*`。
+- EMQX 5.9 的 HTTP 认证/授权以响应体 `{"result":"allow"|"deny"}` 判定，回调必须返回 HTTP 200（4xx/5xx 会被视为 ignore），因此 deny 也返回 200。
 - 上行订阅默认使用共享订阅 `$share/{MQTT_SHARE_GROUP}/iot/+/+/thing/#`；不支持共享订阅的 broker（如 aedes）设 `MQTT_SHARE_GROUP=` 为空即可退化为普通订阅。
 - 上行处理在 `mqtt/ingest.ts`：属性上报写 TDengine + 合并影子 reported + 维护在线状态 / 最后活跃 / 消息计数；事件上报写 `device_event`；服务应答与属性设置应答通过 `events` 总线上抛（M5 命令模块订阅）。下行发布用 `publishDownlink()`，要求 API 的 MQTT 连接在线。
 - TDengine 结构：库 `TDENGINE_DB`（默认 iotbase），超级表 `telemetry(ts, val, str_value)` 与 `device_event(ts, payload)`；`value` 是保留字，数值列统一叫 `val`。子表命名 `t_{deviceId}_{identifier}` / `e_{deviceId}_{eventId}`（经 safeIdentifier 清洗）。

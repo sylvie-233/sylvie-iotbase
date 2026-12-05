@@ -29,8 +29,7 @@ const authRoute = createRoute({
     body: { content: { 'application/json': { schema: authBodySchema } }, required: true },
   },
   responses: {
-    200: { description: '允许连接' },
-    401: { description: '认证失败' },
+    200: { description: '认证结果（result=allow/deny）' },
   },
 });
 
@@ -43,8 +42,7 @@ const aclRoute = createRoute({
     body: { content: { 'application/json': { schema: aclBodySchema } }, required: true },
   },
   responses: {
-    200: { description: '授权结果' },
-    401: { description: '回调令牌错误' },
+    200: { description: '授权结果（result=allow/deny）' },
   },
 });
 
@@ -55,8 +53,9 @@ function callbackTokenValid(c: Context): boolean {
 
 export function registerEmqxRoutes(app: App): void {
   app.openapi(authRoute, async (c) => {
+    // EMQX HTTP 认证以响应体 result 为准，非 2xx 会被视为 ignore，因此统一返回 200
     if (!callbackTokenValid(c)) {
-      return c.json({ result: 'deny', reason: '回调令牌错误' }, 401);
+      return c.json({ result: 'deny', reason: '回调令牌错误' }, 200);
     }
     const input = c.req.valid('json');
     const result = await authenticateEmqxClient({
@@ -69,14 +68,14 @@ export function registerEmqxRoutes(app: App): void {
         { clientid: input.clientid, username: input.username, reason: result.reason },
         'EMQX 设备认证失败',
       );
-      return c.json({ result: 'deny', reason: result.reason ?? '认证失败' }, 401);
+      return c.json({ result: 'deny', reason: result.reason ?? '认证失败' }, 200);
     }
     return c.json({ result: 'allow', is_superuser: result.isSuperuser }, 200);
   });
 
   app.openapi(aclRoute, async (c) => {
     if (!callbackTokenValid(c)) {
-      return c.json({ result: 'deny', reason: '回调令牌错误' }, 401);
+      return c.json({ result: 'deny', reason: '回调令牌错误' }, 200);
     }
     const input = c.req.valid('json');
     const allowed = authorizeEmqxTopic({

@@ -13,10 +13,12 @@ export interface DeviceRow {
   firmware_version: string | null;
   last_seen_at: string | null;
   last_ip: string | null;
+  group_id: number | null;
   created_at: string;
   updated_at: string;
   product_key: string;
   product_name: string;
+  group_name: string | null;
 }
 
 export interface DeviceShadowRow {
@@ -28,15 +30,21 @@ export interface DeviceShadowRow {
 }
 
 const DEVICE_SELECT = `
-  SELECT d.*, p.product_key, p.name AS product_name
-  FROM iot_device d JOIN iot_product p ON p.id = d.product_id
+  SELECT d.*, p.product_key, p.name AS product_name, g.name AS group_name
+  FROM iot_device d
+  JOIN iot_product p ON p.id = d.product_id
+  LEFT JOIN iot_device_group g ON g.id = d.group_id
 `;
 
-function deviceFilters(query: {
+export interface DeviceFilters {
   keyword?: string;
   productId?: number;
   status?: string;
-}): { where: string; params: unknown[] } {
+  /** -1 表示未分组，其余为分组 id */
+  groupId?: number;
+}
+
+function deviceFilters(query: DeviceFilters): { where: string; params: unknown[] } {
   const clauses: string[] = [];
   const params: unknown[] = [];
   if (query.keyword) {
@@ -52,11 +60,19 @@ function deviceFilters(query: {
     clauses.push('d.status = ?');
     params.push(query.status);
   }
+  if (query.groupId !== undefined && query.groupId !== null) {
+    if (query.groupId === -1) {
+      clauses.push('d.group_id IS NULL');
+    } else {
+      clauses.push('d.group_id = ?');
+      params.push(query.groupId);
+    }
+  }
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
 export const sqlSelectDevices = (
-  query: { keyword?: string; productId?: number; status?: string },
+  query: DeviceFilters,
   limit: number,
   offset: number,
 ): SqlFragment => {
@@ -67,15 +83,20 @@ export const sqlSelectDevices = (
   };
 };
 
-export const sqlCountDevices = (query: {
-  keyword?: string;
-  productId?: number;
-  status?: string;
-}): SqlFragment => {
+export const sqlCountDevices = (query: DeviceFilters): SqlFragment => {
   const { where, params } = deviceFilters(query);
   return {
     sql: `SELECT COUNT(*) AS total FROM iot_device d ${where}`,
     params,
+  };
+};
+
+/** 导出设备清单（最多 5000 条，独立于分页上限） */
+export const sqlExportDevices = (query: DeviceFilters, limit = 5000): SqlFragment => {
+  const { where, params } = deviceFilters(query);
+  return {
+    sql: `${DEVICE_SELECT} ${where} ORDER BY d.id DESC LIMIT ?`,
+    params: [...params, limit],
   };
 };
 
@@ -102,12 +123,13 @@ export const sqlInsertDevice = (
   secretHash: string,
   tags: string[],
   remark: string | null,
+  groupId: number | null,
   createdBy: number | null,
   at: string,
 ): SqlFragment => ({
   sql: `INSERT INTO iot_device
-        (product_id, device_id, device_name, secret_hash, status, tags, remark, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'inactive', ?, ?, ?, ?, ?)`,
+        (product_id, device_id, device_name, secret_hash, status, tags, remark, group_id, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'inactive', ?, ?, ?, ?, ?, ?)`,
   params: [
     productId,
     deviceId,
@@ -115,6 +137,7 @@ export const sqlInsertDevice = (
     secretHash,
     JSON.stringify(tags),
     remark,
+    groupId,
     createdBy,
     at,
     at,
@@ -130,7 +153,12 @@ export const sqlInsertShadow = (devicePk: number, at: string): SqlFragment => ({
 
 export const sqlUpdateDevice = (
   id: number,
-  fields: { deviceName?: string; remark?: string | null; tags?: string[] },
+  fields: {
+    deviceName?: string;
+    remark?: string | null;
+    tags?: string[];
+    groupId?: number | null;
+  },
   at: string,
 ): SqlFragment => {
   const sets: string[] = [];
@@ -146,6 +174,10 @@ export const sqlUpdateDevice = (
   if (fields.tags !== undefined) {
     sets.push('tags = ?');
     params.push(JSON.stringify(fields.tags));
+  }
+  if (fields.groupId !== undefined) {
+    sets.push('group_id = ?');
+    params.push(fields.groupId);
   }
   sets.push('updated_at = ?');
   params.push(at, id);

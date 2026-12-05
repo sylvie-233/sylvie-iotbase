@@ -4,6 +4,9 @@ import type {
   BatchDeviceResult,
   CreateDeviceInput,
   DeviceCredential,
+  DeviceImportFailure,
+  DeviceImportResult,
+  DeviceImportRow,
   DeviceItem,
   DeviceShadow,
   Paginated,
@@ -17,11 +20,13 @@ import {
   nowDateTime,
 } from '@iotbase/utils';
 import { db } from '../clients.js';
+import { sqlAssignDevicesGroup } from '../sql/device-group.sql.js';
 import {
   sqlCountDevices,
   sqlCountDevicesByProduct,
   sqlDeleteDevice,
   sqlDeleteShadow,
+  sqlExportDevices,
   sqlInsertDevice,
   sqlInsertShadow,
   sqlMergeDesired,
@@ -39,6 +44,7 @@ import {
   type DeviceShadowRow,
 } from '../sql/device.sql.js';
 import { conflict, notFound } from '../utils/errors.js';
+import { deviceGroupService } from './device-group.service.js';
 import { productService } from './product.service.js';
 
 export interface DeviceListQuery {
@@ -47,6 +53,8 @@ export interface DeviceListQuery {
   keyword?: string;
   productId?: number;
   status?: string;
+  /** -1 表示未分组 */
+  groupId?: number;
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -74,6 +82,8 @@ function toDevice(row: DeviceRow): DeviceItem {
     remark: row.remark,
     firmwareVersion: row.firmware_version,
     lastSeenAt: row.last_seen_at,
+    groupId: row.group_id,
+    groupName: row.group_name,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -106,6 +116,7 @@ class DeviceService {
       keyword: query.keyword,
       productId: query.productId,
       status: query.status,
+      groupId: query.groupId,
     };
     const listFragment = sqlSelectDevices(filters, pageSize, offset);
     const countFragment = sqlCountDevices(filters);
@@ -127,11 +138,17 @@ class DeviceService {
     return row ? toDevice(row) : null;
   }
 
+  private async validateGroup(groupId: number | null | undefined): Promise<void> {
+    if (groupId === undefined || groupId === null) return;
+    await deviceGroupService.get(groupId);
+  }
+
   async create(input: CreateDeviceInput, operatorId: number): Promise<DeviceCredential> {
     const product = await productService.get(input.productId);
     if (product.status === 'disabled') {
       throw conflict('产品已停用，无法注册设备');
     }
+    await this.validateGroup(input.groupId);
     const deviceId = generateDeviceId();
     const secret = generateDeviceSecret();
     const at = nowDateTime();
@@ -142,6 +159,7 @@ class DeviceService {
       hashSecret(secret),
       input.tags ?? [],
       input.remark ?? null,
+      input.groupId ?? null,
       operatorId,
       at,
     );
@@ -173,6 +191,7 @@ class DeviceService {
             deviceName: name,
             tags: [],
             remark: null,
+            groupId: input.groupId ?? null,
           },
           operatorId,
         ),
@@ -183,9 +202,101 @@ class DeviceService {
 
   async update(devicePk: number, input: UpdateDeviceInput): Promise<DeviceItem> {
     await this.get(devicePk);
+    if (input.groupId !== undefined) await this.validateGroup(input.groupId);
     const fragment = sqlUpdateDevice(devicePk, input, nowDateTime());
     await db.execute(fragment.sql, fragment.params);
     return this.get(devicePk);
+  }
+
+  /** 批量设置设备分组；groupId 为 null 表示移出分组 */
+  async assignGroup(deviceIds: number[], groupId: number | null): Promise<number> {
+    const ids = [...new Set(deviceIds)].slice(0, 500);
+    if (ids.length === 0) return 0;
+    await this.validateGroup(groupId);
+    const fragment = sqlAssignDevicesGroup(ids, groupId, nowDateTime());
+    const result = await db.execute(fragment.sql, fragment.params);
+    return result.affectedRows;
+  }
+
+  /** 导出设备清单（最多 5000 条） */
+  async exportDevices(query: DeviceListQuery): Promise<DeviceItem[]> {
+    const fragment = sqlExportDevices({
+      keyword: query.keyword,
+      productId: query.productId,
+      status: query.status,
+      groupId: query.groupId,
+    });
+    const rows = await db.rows<DeviceRow>(fragment.sql, fragment.params);
+    return rows.map(toDevice);
+  }
+
+  /**
+   * CSV 导入：逐行创建，单行失败不影响其他行。
+   * 返回一次性密钥与失败明细，调用方必须提示用户立即保存凭据。
+   */
+  async importDevices(rows: DeviceImportRow[], operatorId: number): Promise<DeviceImportResult> {
+    const groups = await deviceGroupService.list();
+    const groupByName = new Map(groups.map((group) => [group.name.toLowerCase(), group.id]));
+    const productCache = new Map<string, { id: number; name: string; status: string } | null>();
+    const credentials: DeviceCredential[] = [];
+    const failures: DeviceImportFailure[] = [];
+
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index]!;
+      const rowNo = index + 1;
+      const deviceName = row.deviceName?.trim() ?? '';
+      try {
+        if (!deviceName) throw new Error('设备名称不能为空');
+        const productKey = row.productKey?.trim().toUpperCase() ?? '';
+        if (!productKey) throw new Error('ProductKey 不能为空');
+
+        let product = productCache.get(productKey);
+        if (product === undefined) {
+          product = await productService.getBriefByKey(productKey);
+          productCache.set(productKey, product);
+        }
+        if (!product) throw new Error(`ProductKey 不存在：${productKey}`);
+        if (product.status === 'disabled') throw new Error(`产品已停用：${product.name}`);
+
+        let groupId: number | null = null;
+        const groupName = row.groupName?.trim();
+        if (groupName) {
+          const found = groupByName.get(groupName.toLowerCase());
+          if (!found) throw new Error(`分组不存在：${groupName}`);
+          groupId = found;
+        }
+
+        const tags = (row.tags ?? [])
+          .map((tag) => tag.trim())
+          .filter(Boolean)
+          .slice(0, 20);
+
+        credentials.push(
+          await this.create(
+            {
+              productId: product.id,
+              deviceName,
+              tags,
+              remark: null,
+              groupId,
+            },
+            operatorId,
+          ),
+        );
+      } catch (error) {
+        failures.push({
+          row: rowNo,
+          deviceName,
+          reason: error instanceof Error ? error.message : '创建失败',
+        });
+      }
+    }
+
+    return {
+      created: credentials.length,
+      failures,
+      devices: credentials,
+    };
   }
 
   async setStatus(devicePk: number, status: 'inactive' | 'disabled'): Promise<DeviceItem> {

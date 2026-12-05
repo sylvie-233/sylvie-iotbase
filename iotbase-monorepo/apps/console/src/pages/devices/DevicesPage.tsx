@@ -1,15 +1,26 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
-import { Cpu, ExternalLink, Plus, Search, Upload } from 'lucide-react';
+import {
+  Cpu,
+  Download,
+  ExternalLink,
+  FolderTree,
+  Plus,
+  Search,
+  Upload,
+  X,
+} from 'lucide-react';
 import type {
   BatchDeviceResult,
   DeviceCredential,
+  DeviceGroupItem,
   DeviceItem,
   Paginated,
   ProductDetail,
 } from '@iotbase/types';
-import { apiRequest, ApiError, fetcher } from '@/lib/api';
+import { apiRequest, ApiError, downloadFile, fetcher } from '@/lib/api';
+import { emulatorUrl } from '@/lib/links';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -17,6 +28,7 @@ import { Pagination } from '@/components/ui/Pagination';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { DeviceFormModal } from '@/components/device/DeviceFormModal';
+import { DeviceImportModal } from '@/components/device/DeviceImportModal';
 import { DeviceCredentialModal } from '@/components/device/DeviceCredentialModal';
 
 const PAGE_SIZE = 20;
@@ -34,22 +46,29 @@ const statusMeta: Record<
 function BatchCreateModal({
   open,
   products,
+  groups,
   onClose,
   onCreated,
 }: {
   open: boolean;
   products: ProductDetail[];
+  groups: DeviceGroupItem[];
   onClose: () => void;
   onCreated: (credentials: DeviceCredential[]) => void;
 }) {
   const [productId, setProductId] = useState('');
   const [count, setCount] = useState('5');
   const [prefix, setPrefix] = useState('');
+  const [groupId, setGroupId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!productId && !products[0]?.id) {
+      setError('请先创建产品');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -59,6 +78,7 @@ function BatchCreateModal({
           productId: Number(productId || products[0]?.id),
           count: Number(count),
           namePrefix: prefix || undefined,
+          groupId: groupId ? Number(groupId) : null,
         },
       });
       toast(`已创建 ${result.count} 台设备`);
@@ -97,6 +117,7 @@ function BatchCreateModal({
             onChange={(event) => setProductId(event.target.value)}
             required
           >
+            {products.length === 0 && <option value="">请先创建产品</option>}
             {products.map((product) => (
               <option key={product.id} value={product.id}>
                 {product.name}（{product.productKey}）
@@ -127,6 +148,17 @@ function BatchCreateModal({
             />
           </div>
         </div>
+        <div>
+          <label className="label">设备分组</label>
+          <select className="input" value={groupId} onChange={(event) => setGroupId(event.target.value)}>
+            <option value="">未分组</option>
+            {groups.map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.name}
+              </option>
+            ))}
+          </select>
+        </div>
         {error && (
           <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
             {error}
@@ -141,43 +173,97 @@ export function DevicesPage() {
   const canCreate = usePermission()('device:create');
   const canUpdate = usePermission()('device:update');
   const canDelete = usePermission()('device:delete');
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [productId, setProductId] = useState('');
-  const [status, setStatus] = useState(searchParams.get('status') ?? '');
+  // 分组 / 状态直接由 URL 驱动，支持分享深链与列表内跳转（点击分组徽标）
+  const status = searchParams.get('status') ?? '';
+  const groupId = searchParams.get('groupId') ?? '';
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (keyword) query.set('keyword', keyword);
   if (productId) query.set('productId', productId);
   if (status) query.set('status', status);
+  if (groupId) query.set('groupId', groupId);
 
   const { data, isLoading, mutate } = useSWR<Paginated<DeviceItem>>(
     `/devices?${query.toString()}`,
     fetcher,
+    // 在线状态与最近活跃需要随上报自动更新，避免用户误以为接入失败
+    { refreshInterval: 10_000 },
   );
   const { data: productsData } = useSWR<Paginated<ProductDetail>>(
     '/products?page=1&pageSize=200',
     fetcher,
   );
+  const { data: groupsData, mutate: mutateGroups } = useSWR<DeviceGroupItem[]>(
+    '/device-groups',
+    fetcher,
+    { refreshInterval: 30_000 },
+  );
   const products = productsData?.list ?? [];
+  const groups = groupsData ?? [];
+  const devices = data?.list ?? [];
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DeviceItem | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [credentials, setCredentials] = useState<DeviceCredential[]>([]);
   const [credentialOpen, setCredentialOpen] = useState(false);
   const [statusTarget, setStatusTarget] = useState<DeviceItem | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeviceItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignTarget, setAssignTarget] = useState('');
+  const [assigning, setAssigning] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const allSelected = devices.length > 0 && devices.every((item) => selected.has(item.id));
+
+  function clearSelection(): void {
+    setSelected(new Set());
+  }
+
+  function updateFilter(key: 'groupId' | 'status', value: string): void {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+    setPage(1);
+    clearSelection();
+  }
+
+  // URL 变化（深链或列表内跳转）时回到第一页并清空跨页选择
+  const searchKey = searchParams.toString();
+  useEffect(() => {
+    setPage(1);
+    setSelected(new Set());
+  }, [searchKey]);
+
+  function toggleAll(): void {
+    setSelected(allSelected ? new Set() : new Set(devices.map((item) => item.id)));
+  }
+
+  function toggleOne(id: number): void {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
     setPage(1);
     setKeyword(searchInput.trim());
+    clearSelection();
   }
 
   async function handleToggleStatus() {
@@ -206,7 +292,13 @@ export function DevicesPage() {
       await apiRequest(`/devices/${deleteTarget.id}`, { method: 'DELETE' });
       toast('设备已删除');
       setDeleteTarget(null);
+      setSelected((current) => {
+        const next = new Set(current);
+        next.delete(deleteTarget.id);
+        return next;
+      });
       void mutate();
+      void mutateGroups();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : '删除失败', 'error');
     } finally {
@@ -214,42 +306,97 @@ export function DevicesPage() {
     }
   }
 
+  async function handleAssignGroup() {
+    setAssigning(true);
+    try {
+      const result = await apiRequest<{ updated: number }>('/devices/assign-group', {
+        method: 'POST',
+        body: {
+          deviceIds: [...selected],
+          groupId: assignTarget ? Number(assignTarget) : null,
+        },
+      });
+      toast(`已更新 ${result.updated} 台设备的分组`);
+      setAssignOpen(false);
+      clearSelection();
+      void mutate();
+      void mutateGroups();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : '设置分组失败', 'error');
+    } finally {
+      setAssigning(false);
+    }
+  }
+
+  async function handleExport() {
+    setExporting(true);
+    try {
+      const exportQuery: Record<string, string> = {};
+      if (keyword) exportQuery.keyword = keyword;
+      if (productId) exportQuery.productId = productId;
+      if (status) exportQuery.status = status;
+      if (groupId) exportQuery.groupId = groupId;
+      await downloadFile('/devices/export', {
+        query: exportQuery,
+        fallbackName: 'devices.csv',
+      });
+      toast('设备清单 CSV 已开始下载');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '导出失败', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">设备管理</h1>
           <p className="mt-1 text-[13px] text-slate-600">
-            管理设备生命周期与一机一密凭证，在线状态由 MQTT 接入实时维护。
+            管理设备生命周期、分组与一机一密凭证，在线状态由 MQTT 接入实时维护。
           </p>
         </div>
-        {canCreate && (
-          <div className="flex items-center gap-2">
-            <a
-              className="btn btn-ghost"
-              href="http://localhost:3002"
-              target="_blank"
-              rel="noreferrer"
-            >
-              设备模拟器
-              <ExternalLink size={13} className="text-slate-400" />
-            </a>
-            <button className="btn btn-ghost" onClick={() => setBatchOpen(true)}>
-              <Upload size={14} />
-              批量注册
-            </button>
-            <button
-              className="btn btn-primary"
-              onClick={() => {
-                setEditing(null);
-                setFormOpen(true);
-              }}
-            >
-              <Plus size={14} />
-              注册设备
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            className="btn btn-ghost"
+            href={emulatorUrl()}
+            target="_blank"
+            rel="noreferrer"
+          >
+            设备模拟器
+            <ExternalLink size={13} className="text-slate-400" />
+          </a>
+          <Link to="/device-groups" className="btn btn-ghost">
+            <FolderTree size={14} />
+            设备分组
+          </Link>
+          <button className="btn btn-ghost" onClick={() => void handleExport()} disabled={exporting}>
+            <Download size={14} />
+            {exporting ? '导出中…' : '导出'}
+          </button>
+          {canCreate && (
+            <>
+              <button className="btn btn-ghost" onClick={() => setImportOpen(true)}>
+                <Upload size={14} />
+                导入
+              </button>
+              <button className="btn btn-ghost" onClick={() => setBatchOpen(true)}>
+                批量注册
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }}
+              >
+                <Plus size={14} />
+                注册设备
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="panel">
@@ -272,11 +419,12 @@ export function DevicesPage() {
             </button>
           </form>
           <select
-            className="input h-8 w-[200px]"
+            className="input h-8 w-[180px]"
             value={productId}
             onChange={(event) => {
               setProductId(event.target.value);
               setPage(1);
+              clearSelection();
             }}
           >
             <option value="">全部产品</option>
@@ -287,12 +435,22 @@ export function DevicesPage() {
             ))}
           </select>
           <select
+            className="input h-8 w-[160px]"
+            value={groupId}
+            onChange={(event) => updateFilter('groupId', event.target.value)}
+          >
+            <option value="">全部分组</option>
+            <option value="-1">未分组</option>
+            {groups.map((group) => (
+              <option key={group.id} value={group.id}>
+                {group.name}（{group.deviceCount}）
+              </option>
+            ))}
+          </select>
+          <select
             className="input h-8 w-[120px]"
             value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) => updateFilter('status', event.target.value)}
           >
             <option value="">全部状态</option>
             <option value="online">在线</option>
@@ -302,12 +460,48 @@ export function DevicesPage() {
           </select>
         </div>
 
+        {selected.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 bg-teal-50/50 px-4 py-2">
+            <span className="text-[12px] text-teal-800">
+              已选 <span className="data-num font-semibold">{selected.size}</span> 台设备
+            </span>
+            <div className="flex items-center gap-2">
+              {canUpdate && (
+                <button
+                  className="btn btn-ghost h-7"
+                  onClick={() => {
+                    setAssignTarget('');
+                    setAssignOpen(true);
+                  }}
+                >
+                  <FolderTree size={13} />
+                  设置分组
+                </button>
+              )}
+              <button className="btn btn-ghost h-7" onClick={clearSelection}>
+                <X size={13} />
+                取消选择
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="hairline-table">
             <thead>
               <tr>
+                <th className="w-10">
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    aria-label="全选当前页设备"
+                  />
+                </th>
                 <th>设备</th>
                 <th>产品</th>
+                <th>分组</th>
                 <th>状态</th>
                 <th>标签</th>
                 <th>最近活跃</th>
@@ -317,18 +511,18 @@ export function DevicesPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     正在加载设备…
                   </td>
                 </tr>
               )}
-              {!isLoading && (data?.list.length ?? 0) === 0 && (
+              {!isLoading && devices.length === 0 && (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={8}>
                     <EmptyState
                       icon={<Cpu size={16} />}
                       title="暂无设备"
-                      description="注册第一台设备，使用 DeviceId 与密钥通过 MQTT 接入。"
+                      description="注册第一台设备，使用 DeviceId 与密钥通过 MQTT 接入；也可以通过 CSV 批量导入。"
                       action={
                         canCreate ? (
                           <button
@@ -347,8 +541,17 @@ export function DevicesPage() {
                   </td>
                 </tr>
               )}
-              {data?.list.map((item) => (
-                <tr key={item.id}>
+              {devices.map((item) => (
+                <tr key={item.id} className={selected.has(item.id) ? 'bg-teal-50/40' : undefined}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      className="checkbox"
+                      checked={selected.has(item.id)}
+                      onChange={() => toggleOne(item.id)}
+                      aria-label={`选择设备 ${item.deviceName}`}
+                    />
+                  </td>
                   <td>
                     <Link
                       to={`/devices/${item.id}`}
@@ -363,12 +566,28 @@ export function DevicesPage() {
                     <div className="font-mono text-[11px] text-slate-400">{item.productKey}</div>
                   </td>
                   <td>
+                    {item.groupName ? (
+                      <Link
+                        to={`/devices?groupId=${item.groupId}`}
+                        className="inline-flex"
+                        title="查看该分组设备"
+                      >
+                        <Badge tone="blue">
+                          <FolderTree size={10} />
+                          {item.groupName}
+                        </Badge>
+                      </Link>
+                    ) : (
+                      <span className="text-[11px] text-slate-300">未分组</span>
+                    )}
+                  </td>
+                  <td>
                     <Badge tone={statusMeta[item.status]?.tone ?? 'slate'}>
                       {statusMeta[item.status]?.label ?? item.status}
                     </Badge>
                   </td>
                   <td>
-                    <div className="flex max-w-[220px] flex-wrap gap-1">
+                    <div className="flex max-w-[200px] flex-wrap gap-1">
                       {item.tags.length === 0 && <span className="text-[11px] text-slate-300">—</span>}
                       {item.tags.slice(0, 3).map((tag) => (
                         <Badge key={tag} tone="slate">
@@ -430,7 +649,10 @@ export function DevicesPage() {
           page={page}
           pageSize={PAGE_SIZE}
           total={data?.total ?? 0}
-          onChange={setPage}
+          onChange={(next) => {
+            setPage(next);
+            clearSelection();
+          }}
         />
       </div>
 
@@ -438,23 +660,45 @@ export function DevicesPage() {
         open={formOpen}
         device={editing}
         products={products}
+        groups={groups}
         onClose={() => setFormOpen(false)}
         onCreated={(credential) => {
           setCredentials([credential]);
           setCredentialOpen(true);
           void mutate();
+          void mutateGroups();
         }}
-        onSaved={() => void mutate()}
+        onSaved={() => {
+          void mutate();
+          void mutateGroups();
+        }}
       />
 
       <BatchCreateModal
         open={batchOpen}
         products={products}
+        groups={groups}
         onClose={() => setBatchOpen(false)}
         onCreated={(created) => {
           setCredentials(created);
           setCredentialOpen(true);
           void mutate();
+          void mutateGroups();
+        }}
+      />
+
+      <DeviceImportModal
+        open={importOpen}
+        products={products}
+        groups={groups}
+        onClose={() => setImportOpen(false)}
+        onCreated={(created) => {
+          setCredentials(created);
+          setCredentialOpen(true);
+        }}
+        onImported={() => {
+          void mutate();
+          void mutateGroups();
         }}
       />
 
@@ -463,6 +707,37 @@ export function DevicesPage() {
         credentials={credentials}
         onClose={() => setCredentialOpen(false)}
       />
+
+      <Modal
+        open={assignOpen}
+        title="设置设备分组"
+        description={`将选中的 ${selected.size} 台设备移动到目标分组；选择「未分组」可移出当前分组。`}
+        onClose={() => setAssignOpen(false)}
+        footer={
+          <>
+            <button className="btn btn-ghost" onClick={() => setAssignOpen(false)} disabled={assigning}>
+              取消
+            </button>
+            <button className="btn btn-primary" onClick={() => void handleAssignGroup()} disabled={assigning}>
+              {assigning ? '保存中…' : '保存'}
+            </button>
+          </>
+        }
+      >
+        <label className="label">目标分组</label>
+        <select
+          className="input"
+          value={assignTarget}
+          onChange={(event) => setAssignTarget(event.target.value)}
+        >
+          <option value="">未分组（移出分组）</option>
+          {groups.map((group) => (
+            <option key={group.id} value={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </select>
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(statusTarget)}

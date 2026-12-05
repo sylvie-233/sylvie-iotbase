@@ -87,6 +87,12 @@ export const sqlSelectProductByKey = (productKey: string): SqlFragment => ({
   params: [productKey],
 });
 
+/** 批量导入设备时按 ProductKey 解析产品 id / 名称 / 状态 */
+export const sqlSelectProductBriefByKey = (productKey: string): SqlFragment => ({
+  sql: 'SELECT id, name, status FROM iot_product WHERE product_key = ? LIMIT 1',
+  params: [productKey],
+});
+
 export const sqlInsertProduct = (
   productKey: string,
   name: string,

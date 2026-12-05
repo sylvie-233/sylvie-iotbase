@@ -230,6 +230,13 @@
   }
 }
 
+.checkbox {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--color-teal-600);
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

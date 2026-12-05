@@ -25,8 +25,12 @@ const resourceLabels: Record<string, string> = {
   roles: '角色',
   products: '产品',
   devices: '设备',
+  'device-groups': '设备分组',
   alarms: '告警',
+  'alarm-rules': '告警规则',
   groups: '分组',
+  system: '系统配置',
+  'audit-logs': '审计日志',
 };
 
 export function AuditLogsPage() {

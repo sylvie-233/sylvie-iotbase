@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { CornerDownLeft, ExternalLink, MonitorSmartphone, Search } from 'lucide-react';
 import { navGroups } from './nav';
+import { usePermission } from '@/components/auth/AuthProvider';
+import { emulatorUrl } from '@/lib/links';
 import { clsx } from 'clsx';
 
 interface PaletteItem {
@@ -23,6 +25,7 @@ export function CommandPalette({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const can = usePermission();
   const inputRef = useRef<HTMLInputElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
@@ -33,6 +36,7 @@ export function CommandPalette({
     for (const group of navGroups) {
       for (const item of group.items) {
         if (item.disabled) continue;
+        if (item.permission && !can(item.permission)) continue;
         if (item.to) {
           result.push({
             id: item.to,
@@ -69,12 +73,12 @@ export function CommandPalette({
       icon: <MonitorSmartphone size={16} strokeWidth={1.8} />,
       external: true,
       run: () => {
-        window.open('http://localhost:3002', '_blank', 'noopener');
+        window.open(emulatorUrl(), '_blank', 'noopener');
         onClose();
       },
     });
     return result;
-  }, [navigate, onClose]);
+  }, [navigate, onClose, can]);
 
   const filtered = query.trim()
     ? items.filter((item) => item.keywords.toLowerCase().includes(query.trim().toLowerCase()))

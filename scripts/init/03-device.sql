@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS iot_device (
   firmware_version VARCHAR(64) DEFAULT NULL,
   last_seen_at DATETIME DEFAULT NULL,
   last_ip VARCHAR(64) DEFAULT NULL,
+  group_id BIGINT UNSIGNED DEFAULT NULL COMMENT '所属设备分组',
   created_by BIGINT UNSIGNED DEFAULT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -20,7 +21,8 @@ CREATE TABLE IF NOT EXISTS iot_device (
   UNIQUE KEY uk_device_id (device_id),
   KEY idx_product_id (product_id),
   KEY idx_status (status),
-  KEY idx_last_seen_at (last_seen_at)
+  KEY idx_last_seen_at (last_seen_at),
+  KEY idx_group_id (group_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备';
 
 CREATE TABLE IF NOT EXISTS iot_device_shadow (

@@ -11,6 +11,7 @@ import { UsersPage } from './pages/system/UsersPage';
 import { ProductDetailPage } from './pages/products/ProductDetailPage';
 import { ProductsPage } from './pages/products/ProductsPage';
 import { DeviceDetailPage } from './pages/devices/DeviceDetailPage';
+import { DeviceGroupsPage } from './pages/devices/DeviceGroupsPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
 import { AlarmRecordsPage } from './pages/alarms/AlarmRecordsPage';
 import { AlarmRulesPage } from './pages/alarms/AlarmRulesPage';
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="products/:id" element={<ProductDetailPage />} />
           <Route path="devices" element={<DevicesPage />} />
           <Route path="devices/:id" element={<DeviceDetailPage />} />
+          <Route path="device-groups" element={<DeviceGroupsPage />} />
           <Route path="alarms" element={<AlarmRecordsPage />} />
           <Route path="alarms/rules" element={<AlarmRulesPage />} />
           <Route path="system/users" element={<UsersPage />} />

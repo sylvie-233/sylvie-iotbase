@@ -16,6 +16,7 @@ import {
   sqlDeleteThingModel,
   sqlInsertProduct,
   sqlInsertThingModel,
+  sqlSelectProductBriefByKey,
   sqlSelectProductById,
   sqlSelectProductByKey,
   sqlSelectProducts,
@@ -136,6 +137,18 @@ class ProductService {
     const row = await db.first<ProductRow>(fragment.sql, fragment.params);
     if (!row) throw notFound('产品不存在');
     return toProduct(row);
+  }
+
+  /** 设备批量导入用：按 ProductKey 查最小信息，不存在时返回 null */
+  async getBriefByKey(
+    productKey: string,
+  ): Promise<{ id: number; name: string; status: string } | null> {
+    const fragment = sqlSelectProductBriefByKey(productKey);
+    const row = await db.first<{ id: number; name: string; status: string }>(
+      fragment.sql,
+      fragment.params,
+    );
+    return row ?? null;
   }
 
   async create(input: ProductInput, operatorId: number): Promise<ProductDetail> {

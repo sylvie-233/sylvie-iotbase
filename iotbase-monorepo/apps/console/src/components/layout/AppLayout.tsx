@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   ChevronRight,
   Menu,
@@ -7,10 +7,12 @@ import {
   PanelLeftOpen,
   Radio,
   Search,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
-import { navGroups, pageTitles } from './nav';
+import { navGroups, pageTitles, routePermission } from './nav';
+import { usePermission } from '@/components/auth/AuthProvider';
 import { UserMenu } from './UserMenu';
 import { CommandPalette } from './CommandPalette';
 import { useHealth } from '@/hooks/useHealth';
@@ -38,6 +40,14 @@ function Sidebar({
   collapsed: boolean;
   onCloseMobile: () => void;
 }) {
+  const can = usePermission();
+  const visibleGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !item.permission || can(item.permission)),
+    }))
+    .filter((group) => group.items.length > 0);
+
   return (
     <aside
       className={clsx(
@@ -67,7 +77,7 @@ function Sidebar({
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-6">
-        {navGroups.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.title} className="mb-5">
             <div
               className={clsx(
@@ -249,9 +259,30 @@ function Topbar({
   );
 }
 
+function PermissionDenied({ required }: { required?: string }) {
+  return (
+    <div className="panel flex flex-col items-center justify-center px-6 py-16 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-full border border-coral-100 bg-coral-100/40 text-coral-600">
+        <ShieldAlert size={18} />
+      </span>
+      <p className="mt-3 text-[14px] font-medium text-ink-900">没有访问权限</p>
+      <p className="mt-1 max-w-sm text-[12px] leading-relaxed text-slate-600">
+        当前账号缺少该页面所需的权限点
+        {required ? `（${required}）` : ''}，请联系管理员在「角色权限」中授权。
+      </p>
+      <Link to="/" className="btn btn-ghost mt-4">
+        返回平台概览
+      </Link>
+    </div>
+  );
+}
+
 export function AppLayout() {
   const location = useLocation();
   const title = usePageTitle();
+  const can = usePermission();
+  const required = routePermission(location.pathname);
+  const denied = Boolean(required && !can(required));
   const [collapsed, setCollapsed] = useState(
     () => typeof window !== 'undefined' && localStorage.getItem(COLLAPSE_KEY) === '1',
   );
@@ -323,7 +354,7 @@ export function AppLayout() {
         />
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1440px] px-4 py-5 lg:px-6 lg:py-6">
-            <Outlet />
+            {denied ? <PermissionDenied required={required} /> : <Outlet />}
           </div>
         </main>
       </div>

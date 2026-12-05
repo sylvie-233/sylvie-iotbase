@@ -14,6 +14,7 @@ import { registerAlarmRoutes } from './routes/alarm.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerCommandRoutes } from './routes/command.routes.js';
 import { registerDashboardRoutes } from './routes/dashboard.routes.js';
+import { registerDeviceGroupRoutes } from './routes/device-group.routes.js';
 import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
   registerAuditRoutes(app);
   registerProductRoutes(app);
   registerDeviceRoutes(app);
+  registerDeviceGroupRoutes(app);
   registerCommandRoutes(app);
   registerTelemetryRoutes(app);
   registerAlarmRoutes(app);
@@ -56,7 +58,11 @@ async function main(): Promise<void> {
   });
 
   void (async () => {
-    await ensureTsdbSchema();
+    // TDengine 尚未就绪时启动会失败一次，退避重试避免时序写入永久不可用
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      if (await ensureTsdbSchema()) break;
+      if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 3_000));
+    }
     await startMqttIngest();
   })();
 

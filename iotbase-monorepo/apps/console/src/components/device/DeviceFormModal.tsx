@@ -1,5 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DeviceCredential, DeviceItem, ProductDetail } from '@iotbase/types';
+import type {
+  DeviceCredential,
+  DeviceGroupItem,
+  DeviceItem,
+  ProductDetail,
+} from '@iotbase/types';
 import { apiRequest, ApiError } from '@/lib/api';
 import { Modal } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
@@ -9,12 +14,14 @@ interface DeviceFormState {
   deviceName: string;
   tags: string;
   remark: string;
+  groupId: string;
 }
 
 export function DeviceFormModal({
   open,
   device,
   products,
+  groups = [],
   defaultProductId,
   onClose,
   onCreated,
@@ -23,6 +30,7 @@ export function DeviceFormModal({
   open: boolean;
   device: DeviceItem | null;
   products: ProductDetail[];
+  groups?: DeviceGroupItem[];
   defaultProductId?: number;
   onClose: () => void;
   onCreated?: (credential: DeviceCredential) => void;
@@ -33,6 +41,7 @@ export function DeviceFormModal({
     deviceName: '',
     tags: '',
     remark: '',
+    groupId: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +55,7 @@ export function DeviceFormModal({
         deviceName: device.deviceName,
         tags: device.tags.join(', '),
         remark: device.remark ?? '',
+        groupId: device.groupId ? String(device.groupId) : '',
       });
     } else {
       setForm({
@@ -53,6 +63,7 @@ export function DeviceFormModal({
         deviceName: '',
         tags: '',
         remark: '',
+        groupId: '',
       });
     }
   }, [open, device, defaultProductId, products]);
@@ -77,6 +88,7 @@ export function DeviceFormModal({
             deviceName: form.deviceName,
             tags: parseTags(form.tags),
             remark: form.remark || null,
+            groupId: form.groupId ? Number(form.groupId) : null,
           },
         });
         toast('设备已更新');
@@ -89,6 +101,7 @@ export function DeviceFormModal({
             deviceName: form.deviceName,
             tags: parseTags(form.tags),
             remark: form.remark || null,
+            groupId: form.groupId ? Number(form.groupId) : null,
           },
         });
         onCreated?.(credential);
@@ -152,16 +165,33 @@ export function DeviceFormModal({
             />
           </div>
         </div>
-        <div>
-          <label className="label">
-            标签 <span className="font-normal text-slate-400">（逗号分隔，最多 20 个）</span>
-          </label>
-          <input
-            className="input"
-            value={form.tags}
-            onChange={(event) => setForm({ ...form, tags: event.target.value })}
-            placeholder="车间A, 产线1, 重点设备"
-          />
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label">设备分组</label>
+            <select
+              className="input"
+              value={form.groupId}
+              onChange={(event) => setForm({ ...form, groupId: event.target.value })}
+            >
+              <option value="">未分组</option>
+              {groups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label">
+              标签 <span className="font-normal text-slate-400">（逗号分隔）</span>
+            </label>
+            <input
+              className="input"
+              value={form.tags}
+              onChange={(event) => setForm({ ...form, tags: event.target.value })}
+              placeholder="车间A, 产线1"
+            />
+          </div>
         </div>
         <div>
           <label className="label">备注</label>

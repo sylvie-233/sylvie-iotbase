@@ -2,6 +2,14 @@
 
 面向企业物联网场景的基础开发平台，参考阿里云 IoT、华为云 IoT、ThingsBoard、JetLinks 等主流平台的功能基线，按「设备接入 → 物模型 → 设备管理 → 时序数据 → 消息下发 → 规则告警 → 开放集成」的链路逐模块建设。
 
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [项目使用说明](docs/项目使用说明.md) | 环境准备、启动停止、30 分钟闭环上手、控制台各模块操作、模拟器、开放 API、运维与 FAQ、二次开发指南 |
+| [MQTT 设备接入协议](docs/MQTT设备接入协议.md) | 连接认证、Topic 清单、上下行报文、指令应答、Python / Node / MCU 示例、排错 |
+| [功能清单](docs/物联网基础开发平台功能清单.md) ｜ [优先级清单](docs/物联网基础开发平台功能清单-优先级.md) | 对标主流平台的能力基线与 P0/P1/P2 规划 |
+
 ## 技术栈
 
 | 层 | 选型 |
@@ -21,7 +29,7 @@
 
 ```
 sylvie-iotbase/
-├── docs/                      # 功能清单与设计文档
+├── docs/                      # 使用说明 / MQTT 协议 / 功能清单
 ├── scripts/                   # 本地中间件编排（docker compose）
 │   ├── docker-compose.yml     # MySQL / Redis / EMQX / TDengine
 │   ├── emqx/emqx.conf         # EMQX 认证与 ACL 配置
@@ -45,7 +53,7 @@ sylvie-iotbase/
 
 ## 快速开始
 
-前置：Node.js ≥ 20、pnpm ≥ 9、Docker Desktop。
+前置：Node.js ≥ 20、pnpm ≥ 9、Docker Desktop。完整的安装、操作与排错说明见 [项目使用说明](docs/项目使用说明.md)。
 
 ```powershell
 # 1. 启动中间件（MySQL 3306 / Redis 6379 / EMQX 1883·18083 / TDengine 6030·6041）

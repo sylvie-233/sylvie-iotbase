@@ -447,6 +447,7 @@ finally:
 | 设备模拟器（3002） | 可视化验证上报、属性设置、服务调用与回执 |
 | 控制台设备详情 | 影子、最新遥测、指令记录、消息日志 |
 | API `/api/health` | 检查平台侧 MySQL / Redis / TDengine / MQTT 是否正常 |
+| `pnpm --filter @iotbase/api diagnose:mqtt` | 平台侧自检：API 健康、EMQX 认证回调、服务账号 Broker 连接 |
 
 常见问题定位：
 

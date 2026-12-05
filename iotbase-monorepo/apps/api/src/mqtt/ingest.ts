@@ -347,6 +347,7 @@ async function handleSysEvent(topic: string, payload: Buffer): Promise<void> {
 let service: MqttService | null = null;
 let connected = false;
 let subscribePromise: Promise<void> | null = null;
+let lastAuthHintAt = 0;
 
 export function isMqttIngestConnected(): boolean {
   return connected;
@@ -399,6 +400,15 @@ export async function startMqttIngest(): Promise<void> {
   });
   mqtt.raw.on('error', (error) => {
     log.warn({ err: error }, 'MQTT 连接错误');
+    // CONNACK 拒绝认证（code 5）时给出排查提示，避免每 3 秒刷屏
+    if ((error as { code?: number }).code === 5 && Date.now() - lastAuthHintAt > 60_000) {
+      lastAuthHintAt = Date.now();
+      log.warn(
+        'MQTT 认证被 Broker 拒绝：请确认 EMQX 已按最新 emqx.conf 重启、容器可访问 ' +
+          'http://host.docker.internal:3000 回调、EMQX_CALLBACK_TOKEN 一致；' +
+          '可执行 pnpm --filter @iotbase/api diagnose:mqtt 自检',
+      );
+    }
   });
 
   mqtt.onMessage(dispatchMessage);

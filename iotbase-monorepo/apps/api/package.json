@@ -6,10 +6,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
-    "start": "node dist/main.js",
+    "dev": "node scripts/console-utf8.mjs && tsx watch src/main.ts",
+    "start": "node scripts/console-utf8.mjs && node dist/main.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "diagnose:mqtt": "node scripts/diagnose-mqtt.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""

@@ -70,6 +70,10 @@ export function registerEmqxRoutes(app: App): void {
       );
       return c.json({ result: 'deny', reason: result.reason ?? '认证失败' }, 200);
     }
+    log.debug(
+      { clientid: input.clientid, username: input.username, superuser: result.isSuperuser },
+      'EMQX 认证通过',
+    );
     return c.json({ result: 'allow', is_superuser: result.isSuperuser }, 200);
   });
 

@@ -6,6 +6,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 统一使用 UTF-8，避免 pino 中文日志在 PowerShell 5.1 下乱码
+try {
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+  chcp 65001 | Out-Null
+} catch {
+  # 忽略：部分受限环境不允许修改控制台编码
+}
+
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $compose = Join-Path $root 'scripts/docker-compose.yml'
 $monorepo = Join-Path $root 'iotbase-monorepo'

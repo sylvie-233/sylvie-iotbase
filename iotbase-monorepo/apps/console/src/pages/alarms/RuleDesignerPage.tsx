@@ -5,7 +5,6 @@ import {
   Background,
   Controls,
   Handle,
-  MiniMap,
   Position,
   ReactFlow,
   type Connection,
@@ -107,10 +106,10 @@ function ConditionNode({ data }: NodeProps) {
         position={Position.Right}
         style={{ top: '72%', width: 10, height: 10, background: '#e07a5f', border: '2px solid #fff' }}
       />
-      <span className="pointer-events-none absolute -right-1 top-[24%] text-[9px] text-teal-700">
+      <span className="pointer-events-none absolute right-2 top-[24%] rounded-sm bg-teal-50 px-1 text-[9px] text-teal-700">
         满足
       </span>
-      <span className="pointer-events-none absolute -right-2 top-[58%] text-[9px] text-coral-600">
+      <span className="pointer-events-none absolute right-2 top-[58%] rounded-sm bg-coral-100/50 px-1 text-[9px] text-coral-600">
         不满足
       </span>
     </div>
@@ -899,7 +898,6 @@ export function RuleDesignerPage() {
               >
                 <Background gap={16} color="#e3ecec" />
                 <Controls showInteractive={false} />
-                <MiniMap pannable zoomable nodeColor="#9fd9d6" />
               </ReactFlow>
             )}
           </div>

@@ -33,11 +33,13 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     method: z.enum(['POST', 'PUT']).optional(),
     body: z.string().max(4000).optional(),
     headers: z.record(z.string()).optional(),
+    retry: z.number().int().min(0).max(3).optional(),
   }),
   z.object({
     type: z.literal('mqtt'),
     topic: z.string().min(1).max(256),
     payload: z.string().max(4000).optional(),
+    retry: z.number().int().min(0).max(3).optional(),
   }),
   z.object({
     type: z.literal('command'),

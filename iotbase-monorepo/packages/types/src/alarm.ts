@@ -23,8 +23,8 @@ export type RuleConditionLogic = 'AND' | 'OR';
 export type RuleAction =
   | { type: 'alarm'; level?: AlarmLevel; content?: string }
   | { type: 'notify'; title?: string; content?: string }
-  | { type: 'http'; url: string; method?: 'POST' | 'PUT'; body?: string; headers?: Record<string, string> }
-  | { type: 'mqtt'; topic: string; payload?: string }
+  | { type: 'http'; url: string; method?: 'POST' | 'PUT'; body?: string; headers?: Record<string, string>; retry?: number }
+  | { type: 'mqtt'; topic: string; payload?: string; retry?: number }
   | {
       type: 'command';
       kind: 'service' | 'property-set';

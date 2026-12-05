@@ -317,6 +317,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           method: action.method === 'PUT' ? 'PUT' : 'POST',
           body: action.body?.slice(0, 4000),
           headers: action.headers,
+          retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
         });
         break;
       case 'mqtt':
@@ -325,6 +326,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           type: 'mqtt',
           topic: action.topic.slice(0, 256),
           payload: action.payload?.slice(0, 4000),
+          retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
         });
         break;
       case 'transform':
@@ -1177,13 +1179,27 @@ class AlarmService {
               conditions: results,
               occurredAt: at,
             });
-        const response = await fetch(url, {
-          method: action.method === 'PUT' ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json', ...(action.headers ?? {}) },
-          body,
-          signal: AbortSignal.timeout(5_000),
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const attempts = 1 + Math.min(3, Math.max(0, Number(action.retry) || 0));
+        let lastError: unknown;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          try {
+            const response = await fetch(url, {
+              method: action.method === 'PUT' ? 'PUT' : 'POST',
+              headers: { 'Content-Type': 'application/json', ...(action.headers ?? {}) },
+              body,
+              signal: AbortSignal.timeout(5_000),
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            lastError = null;
+            break;
+          } catch (error) {
+            lastError = error;
+            if (attempt < attempts - 1) {
+              await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+            }
+          }
+        }
+        if (lastError) throw lastError;
         break;
       }
       case 'mqtt': {
@@ -1196,7 +1212,23 @@ class AlarmService {
               params: source,
               ts: Date.now(),
             });
-        await publishDownlink(topic, payload);
+        {
+          const attempts = 1 + Math.min(3, Math.max(0, Number(action.retry) || 0));
+          let lastError: unknown;
+          for (let attempt = 0; attempt < attempts; attempt += 1) {
+            try {
+              await publishDownlink(topic, payload);
+              lastError = null;
+              break;
+            } catch (error) {
+              lastError = error;
+              if (attempt < attempts - 1) {
+                await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+              }
+            }
+          }
+          if (lastError) throw lastError;
+        }
         break;
       }
       case 'transform': {

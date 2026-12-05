@@ -1111,6 +1111,22 @@ export function RuleDesignerPage() {
                       placeholder='{"temperature":{{params.temperature}}}'
                     />
                   </div>
+                  <div>
+                    <label className="label">失败重试次数（0-3）</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={0}
+                      max={3}
+                      value={selectedAction.retry ?? 0}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          retry: Math.min(3, Math.max(0, Number(event.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </div>
                 </>
               )}
 
@@ -1142,6 +1158,22 @@ export function RuleDesignerPage() {
                         })
                       }
                       placeholder='{"temperature":{{params.temperature}}}'
+                    />
+                  </div>
+                  <div>
+                    <label className="label">失败重试次数（0-3）</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={0}
+                      max={3}
+                      value={selectedAction.retry ?? 0}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          retry: Math.min(3, Math.max(0, Number(event.target.value) || 0)),
+                        })
+                      }
                     />
                   </div>
                 </>

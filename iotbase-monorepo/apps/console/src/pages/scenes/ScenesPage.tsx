@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
-import { Copy, Cpu, Map, Plus, Search, Trash2 } from 'lucide-react';
+import { Building2, Copy, Cpu, Map, Plus, Search, Trash2 } from 'lucide-react';
 import type { SceneDetail, SceneListItem } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
@@ -24,6 +24,8 @@ export function ScenesPage() {
   const [deleting, setDeleting] = useState(false);
   const [search, setSearch] = useState('');
   const [duplicating, setDuplicating] = useState<number | null>(null);
+  const [groupName, setGroupName] = useState('');
+  const [floorNo, setFloorNo] = useState('1');
 
   async function handleCreate(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -31,12 +33,19 @@ export function ScenesPage() {
     try {
       const scene = await apiRequest<SceneDetail>('/scenes', {
         method: 'POST',
-        body: { name: name.trim(), description: description.trim() || null },
+        body: {
+          name: name.trim(),
+          description: description.trim() || null,
+          groupName: groupName.trim() || null,
+          floorNo: Number(floorNo) || 1,
+        },
       });
       toast('场景已创建');
       setCreateOpen(false);
       setName('');
       setDescription('');
+      setGroupName('');
+      setFloorNo('1');
       void mutate();
       navigate(`/scenes/${scene.id}`);
     } catch (err) {
@@ -81,7 +90,9 @@ export function ScenesPage() {
   const keyword = search.trim().toLowerCase();
   const filtered = keyword
     ? scenes.filter((scene) =>
-        `${scene.name} ${scene.description ?? ''}`.toLowerCase().includes(keyword),
+        `${scene.name} ${scene.description ?? ''} ${scene.groupName ?? ''}`
+          .toLowerCase()
+          .includes(keyword),
       )
     : scenes;
 
@@ -108,7 +119,7 @@ export function ScenesPage() {
                 className="input h-9 w-[200px] pl-8 text-[12px]"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="搜索场景名称 / 描述"
+                placeholder="搜索场景 / 分组"
               />
             </div>
           )}
@@ -236,6 +247,14 @@ export function ScenesPage() {
                       {scene.deviceCount} 台设备
                     </Badge>
                   </span>
+                  {scene.groupName && (
+                    <span className="absolute right-3 top-3 flex max-w-[60%] items-center gap-1 rounded-[2px] border border-ink-700/15 bg-white/85 px-1.5 py-0.5 text-[10px] text-ink-700">
+                      <Building2 size={10} className="shrink-0" />
+                      <span className="truncate">
+                        {scene.groupName} · {scene.floorNo}F
+                      </span>
+                    </span>
+                  )}
                   {scene.drawing &&
                     (scene.drawing.walls.length > 0 || scene.drawing.rooms.length > 0) && (
                       <span className="absolute bottom-3 left-3 rounded-full bg-white/85 px-2 py-0.5 text-[10px] text-slate-500 shadow-sm">
@@ -329,6 +348,32 @@ export function ScenesPage() {
               maxLength={255}
             />
           </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">建筑 / 楼层组</label>
+              <input
+                className="input"
+                value={groupName}
+                onChange={(event) => setGroupName(event.target.value)}
+                placeholder="如：1号楼（选填）"
+                maxLength={64}
+              />
+            </div>
+            <div>
+              <label className="label">楼层号</label>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={999}
+                value={floorNo}
+                onChange={(event) => setFloorNo(event.target.value)}
+              />
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            同一「建筑 / 楼层组」下的场景会作为楼层出现在详情页切换。
+          </p>
         </form>
       </Modal>
 

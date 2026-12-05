@@ -4,15 +4,17 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import useSWR from 'swr';
 import {
   Activity,
   AirVent,
   ArrowLeft,
   BellRing,
+  Building2,
   Cpu,
   Download,
   Fan,
@@ -39,6 +41,7 @@ import type {
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
+import { Modal } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
 import { compressImage, exportScenePng } from '@/lib/image';
 import { clsx } from 'clsx';
@@ -89,6 +92,7 @@ function deviceIcon(deviceName: string, productName: string) {
 export function SceneDetailPage() {
   const { id } = useParams<{ id: string }>();
   const scenePk = Number(id);
+  const navigate = useNavigate();
   const canManage = usePermission()('scene:manage');
   const canvasRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -124,6 +128,8 @@ export function SceneDetailPage() {
   const [metaDirty, setMetaDirty] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [floorNo, setFloorNo] = useState(1);
   const [background, setBackground] = useState<{
     dataUrl: string | null;
     thumb: string | null;
@@ -142,6 +148,11 @@ export function SceneDetailPage() {
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [addFloorOpen, setAddFloorOpen] = useState(false);
+  const [newFloorName, setNewFloorName] = useState('');
+  const [newFloorGroup, setNewFloorGroup] = useState('');
+  const [newFloorNo, setNewFloorNo] = useState('2');
+  const [creatingFloor, setCreatingFloor] = useState(false);
   const dirty = layoutDirty || bgDirty || drawingDirty || metaDirty;
 
   // 离开页面前提示未保存的绘制/布局修改，避免误操作丢失
@@ -166,6 +177,8 @@ export function SceneDetailPage() {
     if (!scene) return;
     setName(scene.name);
     setDescription(scene.description ?? '');
+    setGroupName(scene.groupName ?? '');
+    setFloorNo(scene.floorNo ?? 1);
     setBackground({
       dataUrl: scene.backgroundData,
       thumb: scene.thumbnailData,
@@ -175,7 +188,14 @@ export function SceneDetailPage() {
     });
     setBgDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene?.id, scene?.backgroundData, scene?.thumbnailData, scene?.backgroundName]);
+  }, [
+    scene?.id,
+    scene?.backgroundData,
+    scene?.thumbnailData,
+    scene?.backgroundName,
+    scene?.groupName,
+    scene?.floorNo,
+  ]);
 
   // 绘制数据同步：有未保存修改时不覆盖
   useEffect(() => {
@@ -604,6 +624,71 @@ export function SceneDetailPage() {
     window.addEventListener('pointerup', up);
   }
 
+  function openAddFloor(): void {
+    if (!scene) return;
+    const maxFloor = Math.max(
+      scene.floorNo || 1,
+      ...scene.floors.map((floor) => floor.floorNo),
+    );
+    const group = scene.groupName || scene.name;
+    setNewFloorGroup(group);
+    setNewFloorNo(String(maxFloor + 1));
+    setNewFloorName(`${group} ${maxFloor + 1}F`);
+    setAddFloorOpen(true);
+  }
+
+  function switchFloor(targetId: number): void {
+    if (targetId === scenePk) return;
+    if (dirty && !window.confirm('当前场景有未保存修改，确定切换楼层？')) return;
+    navigate(`/scenes/${targetId}`);
+  }
+
+  async function handleCreateFloor(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!scene) return;
+    const group = newFloorGroup.trim();
+    if (!group) {
+      toast('请填写建筑 / 楼层组', 'error');
+      return;
+    }
+    const targetFloor = Number(newFloorNo);
+    if (!Number.isInteger(targetFloor) || targetFloor < 1 || targetFloor > 999) {
+      toast('楼层号需为 1-999 的整数', 'error');
+      return;
+    }
+    if (
+      scene.floors.some((floor) => floor.id !== scenePk && floor.floorNo === targetFloor)
+    ) {
+      toast(`该分组已存在 ${targetFloor}F`, 'error');
+      return;
+    }
+    setCreatingFloor(true);
+    try {
+      if (scene.groupName !== group) {
+        await apiRequest(`/scenes/${scenePk}`, {
+          method: 'PUT',
+          body: { groupName: group, floorNo: scene.floorNo || 1 },
+        });
+      }
+      const created = await apiRequest<SceneDetail>('/scenes', {
+        method: 'POST',
+        body: {
+          name: newFloorName.trim() || `${group} ${targetFloor}F`,
+          groupName: group,
+          floorNo: targetFloor,
+        },
+      });
+      toast('楼层已创建');
+      setAddFloorOpen(false);
+      void mutate();
+      navigate(`/scenes/${created.id}`);
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : '创建楼层失败', 'error');
+    } finally {
+      setCreatingFloor(false);
+    }
+  }
+
   async function handleImageUpload(file: File | undefined): Promise<void> {
     if (!file) return;
     setUploading(true);
@@ -636,6 +721,8 @@ export function SceneDetailPage() {
       const body: SceneInput = {
         name: name.trim(),
         description: description.trim() || null,
+        groupName: groupName.trim() || null,
+        floorNo,
       };
       if (bgDirty) {
         body.backgroundData = background.dataUrl;
@@ -754,6 +841,43 @@ export function SceneDetailPage() {
           <p className="mt-1 text-[12px] text-slate-500">
             {scene.description || '平面图数字孪生：拖拽设备到平面图上，实时查看状态与遥测。'}
           </p>
+          {(scene.floors.length > 1 || scene.groupName || canManage) && (
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              {scene.groupName && (
+                <span className="mr-1 flex items-center gap-1 text-[11px] text-slate-400">
+                  <Building2 size={12} />
+                  {scene.groupName}
+                </span>
+              )}
+              {scene.floors.map((floor) => (
+                <button
+                  key={floor.id}
+                  className={clsx(
+                    'flex items-center gap-1 rounded-xs border px-2 py-1 text-[11px] transition-colors',
+                    floor.id === scenePk
+                      ? 'border-teal-500 bg-teal-50 text-teal-700'
+                      : 'border-mist-200 text-slate-500 hover:border-mist-300',
+                  )}
+                  onClick={() => switchFloor(floor.id)}
+                  title={`${floor.name} · ${floor.deviceCount} 台设备`}
+                >
+                  <span className="data-num font-medium">{floor.floorNo}F</span>
+                  <span className="max-w-[90px] truncate text-[10px] opacity-70">
+                    {floor.name}
+                  </span>
+                </button>
+              ))}
+              {canManage && (
+                <button
+                  className="flex items-center gap-1 rounded-xs border border-dashed border-mist-300 px-2 py-1 text-[11px] text-slate-500 hover:border-teal-300 hover:text-teal-700"
+                  onClick={openAddFloor}
+                >
+                  <Plus size={11} />
+                  添加楼层
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/scenes" className="btn btn-ghost">
@@ -1433,6 +1557,39 @@ export function SceneDetailPage() {
                 </div>
               </div>
               {mode === 'edit' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="label">建筑 / 楼层组</label>
+                    <input
+                      className="input h-8 text-[12px]"
+                      value={groupName}
+                      onChange={(event) => {
+                        setGroupName(event.target.value);
+                        setMetaDirty(true);
+                      }}
+                      placeholder="留空不分组"
+                      maxLength={64}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">楼层号</label>
+                    <input
+                      className="input h-8 text-[12px]"
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={floorNo}
+                      onChange={(event) => {
+                        setFloorNo(
+                          Math.min(999, Math.max(1, Number(event.target.value) || 1)),
+                        );
+                        setMetaDirty(true);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              {mode === 'edit' && (
                 <div>
                   <label className="label">场景描述</label>
                   <textarea
@@ -1453,6 +1610,73 @@ export function SceneDetailPage() {
           )}
         </aside>
       </div>
+
+      <Modal
+        open={addFloorOpen}
+        title="添加楼层"
+        description="新楼层会创建为同组场景，并与当前场景一起出现在楼层切换中。"
+        onClose={() => setAddFloorOpen(false)}
+        footer={
+          <>
+            <button
+              className="btn btn-ghost"
+              onClick={() => setAddFloorOpen(false)}
+              disabled={creatingFloor}
+            >
+              取消
+            </button>
+            <button
+              className="btn btn-primary"
+              form="floor-form"
+              type="submit"
+              disabled={creatingFloor}
+            >
+              {creatingFloor ? '创建中…' : '创建楼层'}
+            </button>
+          </>
+        }
+      >
+        <form id="floor-form" className="space-y-3.5" onSubmit={handleCreateFloor}>
+          <div>
+            <label className="label">建筑 / 楼层组</label>
+            <input
+              className="input"
+              value={newFloorGroup}
+              onChange={(event) => setNewFloorGroup(event.target.value)}
+              placeholder="如：1号楼"
+              maxLength={64}
+              required
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              当前场景未分组时会一并归入该组。
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">楼层号</label>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={999}
+                value={newFloorNo}
+                onChange={(event) => setNewFloorNo(event.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="label">楼层名称</label>
+              <input
+                className="input"
+                value={newFloorName}
+                onChange={(event) => setNewFloorName(event.target.value)}
+                placeholder="如：1号楼 3F"
+                maxLength={64}
+              />
+            </div>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

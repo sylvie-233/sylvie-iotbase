@@ -108,3 +108,41 @@ export function DeviceStatusChart({ overview }: { overview: DashboardOverview | 
   }));
   return <div ref={ref} className="h-[172px] w-full" />;
 }
+
+export function AlarmTrendChart({ overview }: { overview: DashboardOverview | undefined }) {
+  const ref = useChart(() => {
+    const trend = overview?.alarms.trend ?? [];
+    return {
+      animationDuration: 300,
+      grid: { left: 8, right: 12, top: 16, bottom: 24, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: '#071521',
+        borderWidth: 0,
+        textStyle: { color: '#e8f0f0', fontSize: 11 },
+      },
+      xAxis: {
+        type: 'category',
+        data: trend.map((point) => point.date.slice(5)),
+        axisLine: { lineStyle: { color: '#dde8e8' } },
+        axisTick: { show: false },
+        axisLabel: { color: '#8ea1ad', fontSize: 10 },
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { color: '#8ea1ad', fontSize: 10 },
+        splitLine: { lineStyle: { color: '#eef4f4' } },
+      },
+      series: [
+        {
+          type: 'bar',
+          data: trend.map((point) => point.total),
+          barMaxWidth: 26,
+          itemStyle: { color: '#d0503f', borderRadius: [3, 3, 0, 0] },
+        },
+      ],
+    };
+  });
+  return <div ref={ref} className="h-[220px] w-full" />;
+}

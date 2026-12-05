@@ -15,7 +15,11 @@ import { fetcher } from '@/lib/api';
 import { emulatorUrl } from '@/lib/links';
 import { useHealth } from '@/hooks/useHealth';
 import { Badge } from '@/components/ui/Badge';
-import { DeviceStatusChart, MessageTrendChart } from '@/components/dashboard/DashboardCharts';
+import {
+  AlarmTrendChart,
+  DeviceStatusChart,
+  MessageTrendChart,
+} from '@/components/dashboard/DashboardCharts';
 
 const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> = {
   critical: { label: '紧急', tone: 'coral' },
@@ -84,7 +88,7 @@ export function DashboardPage() {
   const { data: overview, isLoading } = useSWR<DashboardOverview>(
     '/dashboard/overview',
     fetcher,
-    { refreshInterval: 10_000, revalidateOnFocus: true },
+    { refreshInterval: 60_000, revalidateOnFocus: true },
   );
   const { data: health } = useHealth();
 
@@ -96,6 +100,8 @@ export function DashboardPage() {
   ];
   // 与跳转筛选 status=active 保持一致；已确认的告警在 hint 中单独展示
   const activeAlarms = overview?.alarms.active ?? 0;
+  const ranking = overview?.productRanking ?? [];
+  const rankingMax = Math.max(1, ...ranking.map((item) => item.deviceCount));
 
   return (
     <div className="space-y-5">
@@ -267,6 +273,52 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <section className="panel lg:col-span-2">
           <div className="panel-head">
+            <div className="panel-title">近 7 天新增告警</div>
+            <span className="text-[11px] text-slate-400">按首次触发日期统计</span>
+          </div>
+          <div className="px-2 pb-2 pt-1">
+            <AlarmTrendChart overview={overview} />
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
+            <div className="panel-title">产品设备排行</div>
+            <span className="text-[11px] text-slate-400">Top 5</span>
+          </div>
+          <div className="space-y-3 px-4 py-4">
+            {ranking.length === 0 ? (
+              <p className="text-[12px] text-slate-400">暂无产品数据</p>
+            ) : (
+              ranking.map((item) => (
+                <Link key={item.productId} to={`/products/${item.productId}`} className="group block">
+                  <div className="flex items-center justify-between gap-3 text-[12px]">
+                    <span className="truncate text-slate-700 group-hover:text-teal-700">
+                      {item.name}
+                    </span>
+                    <span className="data-num shrink-0 text-slate-500">{item.deviceCount}</span>
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-mist-100">
+                    <div
+                      className="h-full rounded-full bg-teal-500/80 transition-all group-hover:bg-teal-600"
+                      style={{
+                        width:
+                          item.deviceCount === 0
+                            ? '0%'
+                            : `${Math.max(6, Math.round((item.deviceCount / rankingMax) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </Link>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section className="panel lg:col-span-2">
+          <div className="panel-head">
             <div className="panel-title">最近告警</div>
             <Link to="/alarms" className="text-[11px] text-teal-700 hover:text-teal-600">
               查看全部
@@ -288,9 +340,9 @@ export function DashboardPage() {
                 <tr>
                   <th>级别</th>
                   <th>告警内容</th>
-                  <th>设备</th>
+                  <th className="hidden md:table-cell">设备</th>
                   <th>状态</th>
-                  <th>最近触发</th>
+                  <th className="hidden md:table-cell">最近触发</th>
                 </tr>
               </thead>
               <tbody>
@@ -306,7 +358,7 @@ export function DashboardPage() {
                         {alarm.content}
                       </div>
                     </td>
-                    <td className="text-[12px] text-slate-600">{alarm.deviceName}</td>
+                    <td className="hidden text-[12px] text-slate-600 md:table-cell">{alarm.deviceName}</td>
                     <td>
                       <Badge
                         tone={
@@ -324,7 +376,7 @@ export function DashboardPage() {
                             : '已清除'}
                       </Badge>
                     </td>
-                    <td className="data-num whitespace-nowrap text-[11px] text-slate-600">
+                    <td className="data-num hidden whitespace-nowrap text-[11px] text-slate-600 md:table-cell">
                       {alarm.lastAt}
                     </td>
                   </tr>

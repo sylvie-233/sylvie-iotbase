@@ -55,7 +55,7 @@ export function AlarmRecordsPage() {
   const { data, isLoading, mutate } = useSWR<Paginated<AlarmRecordItem>>(
     `/alarms?${query.toString()}`,
     fetcher,
-    { refreshInterval: 10_000 },
+    { refreshInterval: 60_000 },
   );
   const { data: stats, mutate: mutateStats } = useSWR<AlarmStats>('/alarms/stats', fetcher, {
     refreshInterval: 10_000,
@@ -347,9 +347,9 @@ export function AlarmRecordsPage() {
                 <th>级别</th>
                 <th>告警内容</th>
                 <th>设备</th>
-                <th>规则</th>
+                <th className="hidden lg:table-cell">规则</th>
                 <th>状态</th>
-                <th>次数</th>
+                <th className="hidden md:table-cell">次数</th>
                 <th>最近触发</th>
                 <th className="text-right">操作</th>
               </tr>
@@ -411,13 +411,13 @@ export function AlarmRecordsPage() {
                     <div className="text-[12px] text-ink-900">{item.deviceName}</div>
                     <div className="font-mono text-[10px] text-slate-400">{item.deviceId}</div>
                   </td>
-                  <td className="text-[12px] text-slate-600">{item.ruleName}</td>
+                  <td className="hidden text-[12px] text-slate-600 lg:table-cell">{item.ruleName}</td>
                   <td>
                     <Badge tone={statusMeta[item.status]?.tone ?? 'slate'}>
                       {statusMeta[item.status]?.label ?? item.status}
                     </Badge>
                   </td>
-                  <td className="data-num text-[12px] text-slate-600">{item.count}</td>
+                  <td className="data-num hidden text-[12px] text-slate-600 md:table-cell">{item.count}</td>
                   <td className="data-num whitespace-nowrap text-[11px] text-slate-600">
                     {item.lastAt}
                   </td>

@@ -13,6 +13,8 @@ import {
 import { BrandMark } from './BrandMark';
 import { navGroups, pageTitles, routePermission } from './nav';
 import { usePermission } from '@/components/auth/AuthProvider';
+import { useLiveStream } from '@/hooks/useLiveStream';
+import { useLiveStore } from '@/stores/live';
 import { UserMenu } from './UserMenu';
 import { CommandPalette } from './CommandPalette';
 import { useHealth } from '@/hooks/useHealth';
@@ -201,6 +203,14 @@ function Topbar({
   onOpenPalette: () => void;
 }) {
   const { data } = useHealth();
+  const liveStatus = useLiveStore((state) => state.status);
+
+  const liveMeta =
+    liveStatus === 'open'
+      ? { text: '实时', dot: 'bg-teal-500 animate-pulse' }
+      : liveStatus === 'connecting'
+        ? { text: '连接中', dot: 'bg-amber-500' }
+        : { text: '离线', dot: 'bg-slate-400' };
 
   const health = !data
     ? { text: '检测中', dot: 'bg-slate-400' }
@@ -249,6 +259,13 @@ function Topbar({
           <Radio size={13} className="text-slate-400" />
           <span className="font-mono">MQTT :1883</span>
         </span>
+        <span
+          className="flex items-center gap-1.5 text-[12px] text-slate-600"
+          title="实时事件流（设备状态 / 告警 / 遥测）"
+        >
+          <span className={`status-dot ${liveMeta.dot}`} />
+          <span className="hidden sm:inline">{liveMeta.text}</span>
+        </span>
         <span className="flex items-center gap-1.5 text-[12px] text-slate-600">
           <span className={`status-dot ${health.dot}`} />
           <span className="hidden sm:inline">{health.text}</span>
@@ -280,6 +297,7 @@ function PermissionDenied({ required }: { required?: string }) {
 export function AppLayout() {
   const location = useLocation();
   const title = usePageTitle();
+  useLiveStream();
   const can = usePermission();
   const required = routePermission(location.pathname);
   const denied = Boolean(required && !can(required));

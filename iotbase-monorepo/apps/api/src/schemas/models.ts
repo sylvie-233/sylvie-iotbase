@@ -303,6 +303,13 @@ export const dashboardOverviewSchema = apiResponseSchema(
       disabled: z.number(),
     }),
     products: z.number(),
+    productRanking: z.array(
+      z.object({
+        productId: z.number(),
+        name: z.string(),
+        deviceCount: z.number(),
+      }),
+    ),
     messages: z.object({
       today: z.number(),
       lastMinute: z.number(),

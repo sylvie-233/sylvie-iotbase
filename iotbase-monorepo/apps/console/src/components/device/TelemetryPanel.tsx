@@ -137,7 +137,7 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
   } = useSWR<{
     items: LatestTelemetryItem[];
     updatedAt: string | null;
-  }>(`/devices/${device.id}/telemetry/latest`, fetcher, { refreshInterval: 30_000 });
+  }>(`/devices/${device.id}/telemetry/latest`, fetcher, { refreshInterval: 60_000 });
 
   const properties = useMemo(() => model?.properties ?? [], [model]);
   const [identifier, setIdentifier] = useState<string>('');
@@ -184,7 +184,7 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
   } = useSWR<TelemetrySeries>(
     selected && numeric ? `/devices/${device.id}/telemetry?${seriesParams.toString()}` : null,
     fetcher,
-    { refreshInterval: 30_000, revalidateOnFocus: false },
+    { refreshInterval: 60_000, revalidateOnFocus: false },
   );
 
   const [exporting, setExporting] = useState(false);

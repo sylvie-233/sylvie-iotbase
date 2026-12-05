@@ -23,7 +23,9 @@ import { registerProductRoutes } from './routes/product.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
+import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
+import { streamService } from './services/stream.service.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
 
@@ -50,6 +52,7 @@ async function main(): Promise<void> {
   registerNotifyChannelRoutes(app);
   registerDashboardRoutes(app);
   registerSystemRoutes(app);
+  registerStreamRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);
@@ -69,6 +72,7 @@ async function main(): Promise<void> {
   })();
 
   startBackgroundJobs();
+  streamService.init();
 
   const shutdown = async (signal: string) => {
     logger.info(`收到 ${signal}，正在关闭服务...`);

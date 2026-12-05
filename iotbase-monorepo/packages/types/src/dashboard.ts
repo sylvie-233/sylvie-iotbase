@@ -8,9 +8,17 @@ export interface DeviceStatusCounts {
   disabled: number;
 }
 
+export interface ProductRankingItem {
+  productId: number;
+  name: string;
+  deviceCount: number;
+}
+
 export interface DashboardOverview {
   devices: DeviceStatusCounts;
   products: number;
+  /** 按设备数排序的产品 Top 5 */
+  productRanking: ProductRankingItem[];
   messages: {
     today: number;
     /** 最近一分钟消息数 */

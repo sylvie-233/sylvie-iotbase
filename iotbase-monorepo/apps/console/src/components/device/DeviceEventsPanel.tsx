@@ -67,7 +67,7 @@ export function DeviceEventsPanel({
   const { data, isLoading, error, mutate } = useSWR<Paginated<DeviceEventItem>>(
     `/devices/${device.id}/events?${query.toString()}`,
     fetcher,
-    { refreshInterval: 30_000, revalidateOnFocus: true },
+    { refreshInterval: 60_000, revalidateOnFocus: true },
   );
 
   const events = data?.list ?? [];

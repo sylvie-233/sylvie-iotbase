@@ -193,7 +193,7 @@ export function DevicesPage() {
     `/devices?${query.toString()}`,
     fetcher,
     // 在线状态与最近活跃需要随上报自动更新，避免用户误以为接入失败
-    { refreshInterval: 10_000 },
+    { refreshInterval: 60_000 },
   );
   const { data: productsData } = useSWR<Paginated<ProductDetail>>(
     '/products?page=1&pageSize=200',
@@ -503,8 +503,8 @@ export function DevicesPage() {
                 <th>产品</th>
                 <th>分组</th>
                 <th>状态</th>
-                <th>标签</th>
-                <th>最近活跃</th>
+                <th className="hidden lg:table-cell">标签</th>
+                <th className="hidden md:table-cell">最近活跃</th>
                 <th className="text-right">操作</th>
               </tr>
             </thead>
@@ -586,7 +586,7 @@ export function DevicesPage() {
                       {statusMeta[item.status]?.label ?? item.status}
                     </Badge>
                   </td>
-                  <td>
+                  <td className="hidden lg:table-cell">
                     <div className="flex max-w-[200px] flex-wrap gap-1">
                       {item.tags.length === 0 && <span className="text-[11px] text-slate-300">—</span>}
                       {item.tags.slice(0, 3).map((tag) => (
@@ -599,7 +599,7 @@ export function DevicesPage() {
                       )}
                     </div>
                   </td>
-                  <td className="data-num text-[12px] text-slate-600">{item.lastSeenAt ?? '—'}</td>
+                  <td className="data-num hidden text-[12px] text-slate-600 md:table-cell">{item.lastSeenAt ?? '—'}</td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
                       <Link

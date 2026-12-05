@@ -249,12 +249,12 @@ export function DeviceDetailPage() {
     Number.isFinite(devicePk) ? `/devices/${devicePk}` : null,
     fetcher,
     // 在线状态 / 最近活跃由设备上报驱动，轮询才能在没有 MQTT 推送的控制台里实时更新
-    { refreshInterval: 5_000 },
+    { refreshInterval: 60_000 },
   );
   const { data: shadow, mutate: mutateShadow } = useSWR<DeviceShadow>(
     Number.isFinite(devicePk) ? `/devices/${devicePk}/shadow` : null,
     fetcher,
-    { refreshInterval: 5_000 },
+    { refreshInterval: 60_000 },
   );
   const { data: productsData } = useSWR<Paginated<ProductDetail>>(
     '/products?page=1&pageSize=200',

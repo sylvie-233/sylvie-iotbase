@@ -544,7 +544,14 @@ class AlarmService {
         });
       } else {
         const fragment = sqlClearAlarmsByRuleDevice(rule.id, device.id, true, at);
-        await db.execute(fragment.sql, fragment.params);
+        const result = await db.execute(fragment.sql, fragment.params);
+        if (result.affectedRows > 0) {
+          events.emit(PlatformEvents.ALARM_CLEARED, {
+            ruleId: rule.id,
+            devicePk: device.id,
+            auto: true,
+          });
+        }
       }
     }
   }
@@ -583,7 +590,10 @@ class AlarmService {
   private async onDeviceOnline(device: DeviceItem): Promise<void> {
     const at = nowDateTime();
     const fragment = sqlClearOfflineAlarms(device.id, at);
-    await db.execute(fragment.sql, fragment.params);
+    const result = await db.execute(fragment.sql, fragment.params);
+    if (result.affectedRows > 0) {
+      events.emit(PlatformEvents.ALARM_CLEARED, { devicePk: device.id, auto: true });
+    }
   }
 
   initEngine(): void {

@@ -1,6 +1,17 @@
 import type { ThingModel } from '@iotbase/types';
 
-export type DeviceType = 'light' | 'fan' | 'ac' | 'sensor' | 'generic';
+export type DeviceType =
+  | 'light'
+  | 'fan'
+  | 'ac'
+  | 'sensor'
+  | 'meter'
+  | 'smoke'
+  | 'door'
+  | 'curtain'
+  | 'purifier'
+  | 'lock'
+  | 'generic';
 
 export type DeviceStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'error';
 

@@ -11,6 +11,12 @@ export const typeAccent: Record<
   fan: { color: '#5fd0c3', soft: 'rgba(95,208,195,0.16)', label: '智能风扇', english: 'FAN' },
   ac: { color: '#63b3ff', soft: 'rgba(99,179,255,0.16)', label: '智能空调', english: 'AC' },
   sensor: { color: '#a48cff', soft: 'rgba(164,140,255,0.16)', label: '温湿度传感器', english: 'SENSOR' },
+  meter: { color: '#e8b86b', soft: 'rgba(232,184,107,0.16)', label: '智能插座', english: 'METER' },
+  smoke: { color: '#ff8f6b', soft: 'rgba(255,143,107,0.16)', label: '烟雾报警器', english: 'SMOKE' },
+  door: { color: '#7fd0a8', soft: 'rgba(127,208,168,0.16)', label: '门窗传感器', english: 'DOOR' },
+  curtain: { color: '#9aa7ff', soft: 'rgba(154,167,255,0.16)', label: '智能窗帘', english: 'CURTAIN' },
+  purifier: { color: '#6fd6e8', soft: 'rgba(111,214,232,0.16)', label: '空气净化器', english: 'PURIFIER' },
+  lock: { color: '#d0a8ff', soft: 'rgba(208,168,255,0.16)', label: '智能门锁', english: 'LOCK' },
   generic: { color: '#9fb2c2', soft: 'rgba(159,178,194,0.14)', label: '通用设备', english: 'DEVICE' },
 };
 
@@ -268,7 +274,7 @@ export function DeviceArt({
       {type === 'fan' && <FanArt state={state} />}
       {type === 'ac' && <AcArt state={state} />}
       {type === 'sensor' && <SensorArt state={state} />}
-      {type === 'generic' && <GenericArt state={state} />}
+      {!['light', 'fan', 'ac', 'sensor'].includes(type) && <GenericArt state={state} />}
     </div>
   );
 }

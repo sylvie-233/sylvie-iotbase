@@ -383,7 +383,7 @@ export function Inspector({ device, onClose }: { device: VirtualDevice; onClose:
                   </>
                 )}
 
-                {device.type === 'generic' && (
+                {!['light', 'fan', 'ac', 'sensor'].includes(device.type) && (
                   <div className="divide-y divide-white/6">
                     {device.model.properties.length === 0 && (
                       <p className="py-4 text-center text-[12px] text-fog">

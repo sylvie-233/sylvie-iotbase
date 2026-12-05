@@ -8,7 +8,19 @@ import type {
   ThingService,
 } from '@iotbase/types';
 
-export type PresetType = 'light' | 'fan' | 'ac' | 'sensor';
+import { extraPresets } from './preset-extra';
+
+export type PresetType =
+  | 'light'
+  | 'fan'
+  | 'ac'
+  | 'sensor'
+  | 'meter'
+  | 'smoke'
+  | 'door'
+  | 'curtain'
+  | 'purifier'
+  | 'lock';
 
 export interface PresetDefinition {
   type: PresetType;
@@ -270,7 +282,13 @@ const sensor: PresetDefinition = {
   },
 };
 
-export const presets: PresetDefinition[] = [light, fan, ac, sensor];
+export const presets: PresetDefinition[] = [
+  light,
+  fan,
+  ac,
+  sensor,
+  ...extraPresets,
+];
 
 export function getPreset(type: string): PresetDefinition | null {
   return presets.find((preset) => preset.type === type) ?? null;
@@ -294,6 +312,12 @@ export function guessDeviceType(model: ThingModel): PresetType | 'generic' {
   if (ids.has('target_temperature')) return 'ac';
   if (ids.has('speed') && (ids.has('oscillate') || ids.has('power'))) return 'fan';
   if (ids.has('temperature') && ids.has('humidity')) return 'sensor';
+  if (ids.has('voltage') && ids.has('current')) return 'meter';
+  if (ids.has('smoke')) return 'smoke';
+  if (ids.has('locked')) return 'lock';
+  if (ids.has('pm25')) return 'purifier';
+  if (ids.has('position') && !ids.has('brightness')) return 'curtain';
+  if (ids.has('open') && ids.has('battery')) return 'door';
   return 'generic';
 }
 

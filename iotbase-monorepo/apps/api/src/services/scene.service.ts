@@ -5,6 +5,7 @@ import type {
   SceneTelemetryItem,
   SceneDeviceItem,
   SceneDrawing,
+  SceneFloorItem,
   SceneInput,
   SceneLayoutDevice,
   SceneListItem,
@@ -20,12 +21,14 @@ import {
   sqlSelectPropertyMeta,
   sqlSelectSceneActiveAlarms,
   sqlSelectSceneById,
+  sqlSelectSceneFloors,
   sqlSelectSceneReported,
   sqlSelectSceneDevices,
   sqlSelectScenes,
   sqlUpdateScene,
   type SceneAlarmRow,
   type SceneDeviceRow,
+  type SceneFloorRow,
   type ScenePropertyRow,
   type SceneReportedRow,
   type SceneRow,
@@ -42,9 +45,30 @@ function toListItem(row: SceneRow): SceneListItem {
     height: row.height,
     deviceCount: Number(row.device_count ?? 0) || 0,
     drawing: normalizeDrawing(row.drawing_data),
+    groupName: row.group_name,
+    floorNo: row.floor_no,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function toFloorItem(row: SceneFloorRow): SceneFloorItem {
+  return {
+    id: row.id,
+    name: row.name,
+    floorNo: row.floor_no,
+    deviceCount: Number(row.device_count ?? 0) || 0,
+  };
+}
+
+function normalizeGroupName(value: string | null | undefined): string | null {
+  const name = (value ?? '').trim();
+  return name ? name.slice(0, 64) : null;
+}
+
+function normalizeFloorNo(value: number | undefined, fallback = 1): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(999, Math.max(1, Math.round(value as number)));
 }
 
 function toDeviceItem(row: SceneDeviceRow): SceneDeviceItem {
@@ -100,12 +124,27 @@ class SceneService {
     if (!row) throw notFound('场景不存在');
     const devicesFragment = sqlSelectSceneDevices(id);
     const devices = await db.rows<SceneDeviceRow>(devicesFragment.sql, devicesFragment.params);
+    const floors = row.group_name
+      ? (
+          await db.rows<SceneFloorRow>(
+            ...toArgs(sqlSelectSceneFloors(row.group_name)),
+          )
+        ).map(toFloorItem)
+      : [
+          {
+            id: row.id,
+            name: row.name,
+            floorNo: row.floor_no,
+            deviceCount: devices.length,
+          },
+        ];
     return {
       ...toListItem(row),
       deviceCount: devices.length,
       backgroundData: row.background_data,
       backgroundName: row.background_name,
       devices: devices.map(toDeviceItem),
+      floors,
     };
   }
 
@@ -175,6 +214,8 @@ class SceneService {
     const fragment = sqlInsertScene({
       name: name.slice(0, 64),
       description: input.description ?? null,
+      groupName: normalizeGroupName(input.groupName),
+      floorNo: normalizeFloorNo(input.floorNo),
       backgroundData: input.backgroundData ?? null,
       thumbnailData: input.thumbnailData ?? null,
       backgroundName: input.backgroundName ?? null,
@@ -197,6 +238,10 @@ class SceneService {
       id,
       name: name.slice(0, 64),
       description: input.description !== undefined ? input.description : row.description,
+      groupName:
+        input.groupName !== undefined ? normalizeGroupName(input.groupName) : row.group_name,
+      floorNo:
+        input.floorNo !== undefined ? normalizeFloorNo(input.floorNo, row.floor_no) : row.floor_no,
       backgroundData:
         input.backgroundData !== undefined ? input.backgroundData : row.background_data,
       thumbnailData:
@@ -224,6 +269,8 @@ class SceneService {
     const fragment = sqlInsertScene({
       name: `${source.name} 副本`.slice(0, 64),
       description: source.description,
+      groupName: null,
+      floorNo: 1,
       backgroundData: source.backgroundData,
       thumbnailData: source.thumbnailData,
       backgroundName: source.backgroundName,
@@ -310,6 +357,8 @@ class SceneService {
         id,
         name: row.name,
         description: row.description,
+        groupName: row.group_name,
+        floorNo: row.floor_no,
         backgroundData: row.background_data,
         thumbnailData: row.thumbnail_data,
         backgroundName: row.background_name,

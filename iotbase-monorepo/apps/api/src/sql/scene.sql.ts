@@ -8,11 +8,20 @@ export interface SceneRow {
   thumbnail_data: string | null;
   background_name: string | null;
   drawing_data: unknown;
+  group_name: string | null;
+  floor_no: number;
   width: number;
   height: number;
   created_at: string;
   updated_at: string;
   device_count?: number;
+}
+
+export interface SceneFloorRow {
+  id: number;
+  name: string;
+  floor_no: number;
+  device_count: number;
 }
 
 export interface SceneReportedRow {
@@ -53,7 +62,8 @@ export interface SceneDeviceRow {
 }
 
 const SCENE_LIST_SELECT = `
-  SELECT s.id, s.name, s.description, s.thumbnail_data, s.drawing_data, s.width, s.height,
+  SELECT s.id, s.name, s.description, s.thumbnail_data, s.drawing_data,
+         s.group_name, s.floor_no, s.width, s.height,
          s.created_at, s.updated_at,
          (SELECT COUNT(*) FROM iot_scene_device d WHERE d.scene_id = s.id) AS device_count
   FROM iot_scene s
@@ -72,6 +82,15 @@ export const sqlSelectSceneActiveAlarms = (sceneId: number, limit = 200): SqlFra
         ORDER BY FIELD(a.level, 'critical', 'major', 'minor', 'info'), a.last_at DESC
         LIMIT ?`,
   params: [sceneId, limit],
+});
+
+export const sqlSelectSceneFloors = (groupName: string): SqlFragment => ({
+  sql: `SELECT s.id, s.name, s.floor_no,
+               (SELECT COUNT(*) FROM iot_scene_device d WHERE d.scene_id = s.id) AS device_count
+        FROM iot_scene s
+        WHERE s.group_name = ?
+        ORDER BY s.floor_no ASC, s.id ASC`,
+  params: [groupName],
 });
 
 export const sqlSelectSceneReported = (sceneId: number): SqlFragment => ({
@@ -100,6 +119,8 @@ export const sqlSelectSceneById = (id: number): SqlFragment => ({
 export const sqlInsertScene = (input: {
   name: string;
   description: string | null;
+  groupName: string | null;
+  floorNo: number;
   backgroundData: string | null;
   thumbnailData: string | null;
   backgroundName: string | null;
@@ -110,11 +131,13 @@ export const sqlInsertScene = (input: {
   at: string;
 }): SqlFragment => ({
   sql: `INSERT INTO iot_scene
-        (name, description, background_data, thumbnail_data, background_name, drawing_data, width, height, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (name, description, group_name, floor_no, background_data, thumbnail_data, background_name, drawing_data, width, height, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   params: [
     input.name,
     input.description,
+    input.groupName,
+    input.floorNo,
     input.backgroundData,
     input.thumbnailData,
     input.backgroundName,
@@ -131,6 +154,8 @@ export const sqlUpdateScene = (input: {
   id: number;
   name: string;
   description: string | null;
+  groupName: string | null;
+  floorNo: number;
   backgroundData: string | null;
   thumbnailData: string | null;
   backgroundName: string | null;
@@ -140,12 +165,15 @@ export const sqlUpdateScene = (input: {
   at: string;
 }): SqlFragment => ({
   sql: `UPDATE iot_scene SET
-          name = ?, description = ?, background_data = ?, thumbnail_data = ?,
+          name = ?, description = ?, group_name = ?, floor_no = ?,
+          background_data = ?, thumbnail_data = ?,
           background_name = ?, drawing_data = ?, width = ?, height = ?, updated_at = ?
         WHERE id = ?`,
   params: [
     input.name,
     input.description,
+    input.groupName,
+    input.floorNo,
     input.backgroundData,
     input.thumbnailData,
     input.backgroundName,

@@ -11,6 +11,9 @@ export interface SceneListItem {
   deviceCount: number;
   /** 墙体/房间绘制数据，列表用于生成缩略预览 */
   drawing: SceneDrawing | null;
+  /** 建筑/楼层分组；同组场景可在详情页按楼层切换 */
+  groupName: string | null;
+  floorNo: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -28,6 +31,14 @@ export interface SceneTelemetryItem {
   devicePk: number;
   updatedAt: string | null;
   values: SceneTelemetryValue[];
+}
+
+/** 同组楼层摘要 */
+export interface SceneFloorItem {
+  id: number;
+  name: string;
+  floorNo: number;
+  deviceCount: number;
 }
 
 /** 场景内设备的未清除告警，用于平面图告警叠加 */
@@ -82,11 +93,15 @@ export interface SceneDetail extends SceneListItem {
   backgroundData: string | null;
   backgroundName: string | null;
   devices: SceneDeviceItem[];
+  /** 同组楼层（未分组时只包含当前场景） */
+  floors: SceneFloorItem[];
 }
 
 export interface SceneInput {
   name?: string;
   description?: string | null;
+  groupName?: string | null;
+  floorNo?: number;
   backgroundData?: string | null;
   thumbnailData?: string | null;
   backgroundName?: string | null;

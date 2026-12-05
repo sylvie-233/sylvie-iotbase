@@ -29,6 +29,8 @@ export const sceneDrawingSchema = z.object({
 export const sceneCreateSchema = z.object({
   name: z.string().min(1, '请输入场景名称').max(64),
   description: z.string().max(255).nullish(),
+  groupName: z.string().max(64).nullish(),
+  floorNo: z.number().int().min(1).max(999).optional(),
   backgroundData: imageDataSchema.nullish(),
   thumbnailData: imageDataSchema.max(1_500_000).nullish(),
   backgroundName: z.string().max(128).nullish(),
@@ -40,6 +42,8 @@ export const sceneCreateSchema = z.object({
 export const sceneUpdateSchema = z.object({
   name: z.string().min(1).max(64).optional(),
   description: z.string().max(255).nullish(),
+  groupName: z.string().max(64).nullish(),
+  floorNo: z.number().int().min(1).max(999).optional(),
   backgroundData: imageDataSchema.nullish(),
   thumbnailData: imageDataSchema.max(1_500_000).nullish(),
   backgroundName: z.string().max(128).nullish(),

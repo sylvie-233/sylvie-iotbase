@@ -131,7 +131,6 @@ export const deviceGroupSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   deviceCount: z.number(),
-  drawing: z.any().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -410,6 +409,9 @@ export const sceneListItemSchema = z.object({
   width: z.number(),
   height: z.number(),
   deviceCount: z.number(),
+  drawing: z.any().nullable(),
+  groupName: z.string().nullable(),
+  floorNo: z.number(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -450,8 +452,16 @@ export const sceneAlarmSchema = z.object({
   lastAt: z.string(),
 });
 
+export const sceneFloorSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  floorNo: z.number(),
+  deviceCount: z.number(),
+});
+
 export const sceneDetailSchema = sceneListItemSchema.extend({
   backgroundData: z.string().nullable(),
   backgroundName: z.string().nullable(),
   devices: z.array(sceneDeviceSchema),
+  floors: z.array(sceneFloorSchema),
 });

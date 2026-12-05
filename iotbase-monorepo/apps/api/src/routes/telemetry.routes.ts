@@ -1,12 +1,19 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { Permissions } from '@iotbase/types';
+import { buildPaginated, formatDateTime, normalizePage, nowDateTime } from '@iotbase/utils';
 import type { App } from '../app.js';
 import { requirePermission } from '../middleware/auth.js';
 import { deviceIdParamSchema } from '../schemas/device.schema.js';
-import { telemetrySeriesSchema, latestTelemetrySchema } from '../schemas/models.js';
+import {
+  deviceEventSchema,
+  latestTelemetrySchema,
+  paginatedSchema,
+  telemetrySeriesSchema,
+} from '../schemas/models.js';
 import { deviceService } from '../services/device.service.js';
 import { productService } from '../services/product.service.js';
-import { queryTelemetrySeries } from '../tsdb/telemetry.js';
+import { queryDeviceEvents, queryTelemetrySeries } from '../tsdb/telemetry.js';
+import { toCsv } from '../utils/csv.js';
 import { notFound, badRequest } from '../utils/errors.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
 
@@ -52,6 +59,64 @@ const latestRoute = createRoute({
   },
 });
 
+const eventQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+  eventId: z.string().max(64).optional(),
+  // 相对时间窗口由服务端按“当前时间”计算，前端轮询时窗口自动滑动
+  range: z.enum(['1h', '24h', '7d', '30d']).optional(),
+  startTime: z.string().optional(),
+  endTime: z.string().optional(),
+});
+
+const exportQuerySchema = z.object({
+  identifier: z.string().min(1),
+  startTime: z.string().optional(),
+  endTime: z.string().optional(),
+});
+
+const EVENT_RANGE_MS: Record<'1h' | '24h' | '7d' | '30d', number> = {
+  '1h': 3600_000,
+  '24h': 24 * 3600_000,
+  '7d': 7 * 24 * 3600_000,
+  '30d': 30 * 24 * 3600_000,
+};
+
+const eventsRoute = createRoute({
+  method: 'get',
+  path: '/api/devices/{id}/events',
+  tags: ['时序数据'],
+  summary: '设备事件历史（物模型 event 上报）',
+  security: [{ Bearer: [] }],
+  // 事件属于设备运行数据，沿用设备查看权限，避免只读运维账号看不到事件
+  middleware: [requirePermission(Permissions.DEVICE_VIEW)] as const,
+  request: { params: deviceIdParamSchema, query: eventQuerySchema },
+  responses: {
+    200: {
+      description: '事件分页列表',
+      content: { 'application/json': { schema: paginatedSchema(deviceEventSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const exportRoute = createRoute({
+  method: 'get',
+  path: '/api/devices/{id}/telemetry/export',
+  tags: ['时序数据'],
+  summary: '导出设备遥测 CSV（最多 5000 条）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.TELEMETRY_VIEW)] as const,
+  request: { params: deviceIdParamSchema, query: exportQuerySchema },
+  responses: {
+    200: {
+      description: 'CSV 文件',
+      content: { 'text/csv': { schema: z.string() } },
+    },
+    ...ErrorResponses,
+  },
+});
+
 function parseTime(input: string | undefined, fallback: number): number {
   if (!input) return fallback;
   const ms = new Date(input).getTime();
@@ -84,6 +149,79 @@ export function registerTelemetryRoutes(app: App): void {
       aggregate: query.aggregate,
     });
     return c.json(okBody(series), 200);
+  });
+
+  app.openapi(eventsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const query = c.req.valid('query');
+    const device = await deviceService.get(Number(id));
+    const { page, pageSize, offset } = normalizePage(query);
+    const end = parseTime(query.endTime, Date.now());
+    const start = parseTime(query.startTime, end - EVENT_RANGE_MS[query.range ?? '7d']);
+    if (end <= start) throw badRequest('结束时间必须晚于开始时间');
+
+    const model = await productService.getThingModel(device.productId);
+    const nameMap = new Map(model.events.map((item) => [item.identifier, item.name]));
+    const { records, total } = await queryDeviceEvents({
+      deviceId: device.deviceId,
+      eventId: query.eventId,
+      startTime: start,
+      endTime: end,
+      offset,
+      limit: pageSize,
+    });
+    const list = records.map((record) => ({
+      ...record,
+      name: nameMap.get(record.eventId) ?? record.eventId,
+    }));
+    return c.json(okBody(buildPaginated(list, total, page, pageSize)), 200);
+  });
+
+  app.openapi(exportRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const query = c.req.valid('query');
+    const device = await deviceService.get(Number(id));
+    const model = await productService.getThingModel(device.productId);
+    const property = model.properties.find((item) => item.identifier === query.identifier);
+    if (!property) throw notFound('物模型中不存在该属性');
+
+    const end = parseTime(query.endTime, Date.now());
+    const start = parseTime(query.startTime, end - 24 * 3600_000);
+    if (end <= start) throw badRequest('结束时间必须晚于开始时间');
+
+    const series = await queryTelemetrySeries({
+      deviceId: device.deviceId,
+      productKey: device.productKey,
+      identifier: property.identifier,
+      name: property.name,
+      dataType: property.dataType,
+      unit: property.specs?.unit ?? null,
+      startTime: start,
+      endTime: end,
+      limit: 5000,
+    });
+    const rows: Array<Array<string | number | null | undefined>> = [
+      ['时间', '标识符', '属性名称', '数值', '字符串值', '单位'],
+    ];
+    for (const point of series.points) {
+      const date = new Date(point.ts);
+      rows.push([
+        Number.isFinite(date.getTime()) ? formatDateTime(date) : point.ts,
+        property.identifier,
+        property.name,
+        point.value,
+        point.strValue ?? null,
+        property.specs?.unit ?? null,
+      ]);
+    }
+    const filename = `telemetry-${device.deviceId}-${property.identifier}-${nowDateTime().replace(
+      /[: ]/g,
+      '-',
+    )}.csv`;
+    return c.body(toCsv(rows), 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    });
   });
 
   app.openapi(latestRoute, async (c) => {

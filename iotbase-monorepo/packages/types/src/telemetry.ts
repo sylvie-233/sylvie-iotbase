@@ -24,3 +24,14 @@ export interface LatestTelemetryItem {
 }
 
 export type TelemetryAggregate = 'avg' | 'max' | 'min' | 'first' | 'last' | 'sum';
+
+/** 设备事件历史（物模型 event 上报） */
+export interface DeviceEventItem {
+  /** 事件发生时间（ISO8601，UTC） */
+  ts: string;
+  eventId: string;
+  /** 物模型事件名称，未定义时回退为标识符 */
+  name: string;
+  level: string;
+  payload: Record<string, unknown> | null;
+}

@@ -53,9 +53,10 @@ export function coerceTelemetryValue(dataType: string, raw: unknown): CoercedVal
     }
     case 'struct':
     case 'array': {
+      // str_value 列为 NCHAR(256)，超长会导致整条批量 INSERT 失败（同上报的其他属性一起丢失）
       return {
         value: null,
-        strValue: JSON.stringify(raw).slice(0, 512),
+        strValue: JSON.stringify(raw).slice(0, 256),
         dataType,
       };
     }
@@ -183,6 +184,8 @@ export interface SeriesQuery {
   endTime: number;
   interval?: string;
   aggregate?: TelemetryAggregate;
+  /** 最多返回点数，默认 2000（导出时可提高到 5000） */
+  limit?: number;
 }
 
 export function buildSeriesSql(query: SeriesQuery): string {
@@ -193,12 +196,15 @@ export function buildSeriesSql(query: SeriesQuery): string {
   const aggregate =
     query.aggregate && AGGREGATES.has(query.aggregate) && numeric ? query.aggregate : undefined;
   const interval = query.interval && INTERVAL_RE.test(query.interval) ? query.interval : undefined;
+  const limit = Math.min(Math.max(query.limit ?? 2000, 1), 5000);
 
+  // 先取“最近的 limit 个点”再在服务端反转，避免区间过大时只返回最早的点、
+  // 最新数据被静默截断。
   if (interval && numeric) {
     const fn = (aggregate ?? 'avg').toUpperCase();
-    return `SELECT _wstart AS ts, ${fn}(val) AS val FROM ${table} WHERE ts >= ${start} AND ts <= ${end} INTERVAL(${interval}) ORDER BY ts ASC LIMIT 2000`;
+    return `SELECT _wstart AS ts, ${fn}(val) AS val FROM ${table} WHERE ts >= ${start} AND ts <= ${end} INTERVAL(${interval}) ORDER BY ts DESC LIMIT ${limit}`;
   }
-  return `SELECT ts, val, str_value AS str_value FROM ${table} WHERE ts >= ${start} AND ts <= ${end} ORDER BY ts ASC LIMIT 2000`;
+  return `SELECT ts, val, str_value AS str_value FROM ${table} WHERE ts >= ${start} AND ts <= ${end} ORDER BY ts DESC LIMIT ${limit}`;
 }
 
 export async function queryTelemetrySeries(query: SeriesQuery): Promise<TelemetrySeries> {
@@ -223,6 +229,8 @@ export async function queryTelemetrySeries(query: SeriesQuery): Promise<Telemetr
       throw error;
     }
   }
+  // SQL 按 DESC 取最近 N 个点，返回给前端前恢复为时间升序
+  points.reverse();
 
   return {
     deviceId: query.deviceId,
@@ -232,4 +240,87 @@ export async function queryTelemetrySeries(query: SeriesQuery): Promise<Telemetr
     unit: query.unit,
     points,
   };
+}
+
+export interface EventQuery {
+  deviceId: string;
+  eventId?: string;
+  startTime: number;
+  endTime: number;
+  offset: number;
+  limit: number;
+}
+
+export interface DeviceEventRecord {
+  ts: string;
+  eventId: string;
+  level: string;
+  payload: Record<string, unknown> | null;
+}
+
+function buildEventWhere(
+  query: Pick<EventQuery, 'deviceId' | 'eventId' | 'startTime' | 'endTime'>,
+): string {
+  const conditions = [
+    `device_id = ${tsdbString(query.deviceId)}`,
+    `ts >= ${tsdbString(formatDateTimeMs(query.startTime))}`,
+    `ts <= ${tsdbString(formatDateTimeMs(query.endTime))}`,
+  ];
+  if (query.eventId) conditions.push(`event_id = ${tsdbString(query.eventId)}`);
+  return conditions.join(' AND ');
+}
+
+/** 设备事件历史：从 device_event 超级表按 device_id 标签过滤，按时间倒序分页 */
+export function buildEventQuerySql(query: EventQuery): string {
+  const limit = Math.min(Math.max(query.limit, 1), 5000);
+  const offset = Math.max(query.offset, 0);
+  return `SELECT ts, event_id, level, payload FROM ${DB()}.device_event WHERE ${buildEventWhere(
+    query,
+  )} ORDER BY ts DESC LIMIT ${offset}, ${limit}`;
+}
+
+export function buildEventCountSql(
+  query: Pick<EventQuery, 'deviceId' | 'eventId' | 'startTime' | 'endTime'>,
+): string {
+  return `SELECT COUNT(*) AS total FROM ${DB()}.device_event WHERE ${buildEventWhere(query)}`;
+}
+
+function parseEventPayload(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string' || raw.length === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function queryDeviceEvents(
+  query: EventQuery,
+): Promise<{ records: DeviceEventRecord[]; total: number }> {
+  try {
+    const [rows, countRow] = await Promise.all([
+      tsdb.query<{ ts: unknown; event_id: unknown; level: unknown; payload: unknown }>(
+        buildEventQuerySql(query),
+      ),
+      tsdb.queryOne<{ total: unknown }>(buildEventCountSql(query)),
+    ]);
+    return {
+      records: rows.map((row) => ({
+        ts: typeof row.ts === 'string' ? row.ts : String(row.ts ?? ''),
+        eventId: String(row.event_id ?? ''),
+        level: String(row.level ?? 'info'),
+        payload: parseEventPayload(row.payload),
+      })),
+      total: Number(countRow?.total ?? 0) || 0,
+    };
+  } catch (error) {
+    // 尚无任何事件子表时视为空结果，而不是 500
+    if (error instanceof TsdbError && /not exist|does not exist/i.test(error.message)) {
+      return { records: [], total: 0 };
+    }
+    throw error;
+  }
 }

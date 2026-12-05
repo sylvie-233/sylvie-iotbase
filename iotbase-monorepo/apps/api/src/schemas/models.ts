@@ -119,6 +119,17 @@ export const deviceSchema = z.object({
   remark: z.string().nullable(),
   firmwareVersion: z.string().nullable(),
   lastSeenAt: z.string().nullable(),
+  groupId: z.number().nullable(),
+  groupName: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const deviceGroupSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  description: z.string().nullable(),
+  deviceCount: z.number(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -126,6 +137,18 @@ export const deviceSchema = z.object({
 export const deviceCredentialSchema = z.object({
   device: deviceSchema,
   secret: z.string(),
+});
+
+export const deviceImportResultSchema = z.object({
+  created: z.number(),
+  failures: z.array(
+    z.object({
+      row: z.number(),
+      deviceName: z.string(),
+      reason: z.string(),
+    }),
+  ),
+  devices: z.array(deviceCredentialSchema),
 });
 
 export const batchDeviceResultSchema = z.object({
@@ -144,6 +167,14 @@ export const telemetryPointSchema = z.object({
   ts: z.string(),
   value: z.number().nullable(),
   strValue: z.string().nullable().optional(),
+});
+
+export const deviceEventSchema = z.object({
+  ts: z.string(),
+  eventId: z.string(),
+  name: z.string(),
+  level: z.string(),
+  payload: z.record(z.unknown()).nullable(),
 });
 
 export const telemetrySeriesSchema = apiResponseSchema(

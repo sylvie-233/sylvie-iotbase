@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AlarmLevel, DashboardOverview } from '@iotbase/types';
 import { fetcher } from '@/lib/api';
+import { emulatorUrl } from '@/lib/links';
 import { useHealth } from '@/hooks/useHealth';
 import { Badge } from '@/components/ui/Badge';
 import { DeviceStatusChart, MessageTrendChart } from '@/components/dashboard/DashboardCharts';
@@ -93,7 +94,8 @@ export function DashboardPage() {
     { label: '未激活', count: overview?.devices.inactive ?? 0, dot: 'bg-amber-500' },
     { label: '已停用', count: overview?.devices.disabled ?? 0, dot: 'bg-coral-500' },
   ];
-  const activeAlarms = (overview?.alarms.active ?? 0) + (overview?.alarms.acknowledged ?? 0);
+  // 与跳转筛选 status=active 保持一致；已确认的告警在 hint 中单独展示
+  const activeAlarms = overview?.alarms.active ?? 0;
 
   return (
     <div className="space-y-5">
@@ -129,9 +131,9 @@ export function DashboardPage() {
           <Kpi
             label="活跃告警"
             value={isLoading ? '—' : String(activeAlarms)}
-            hint={`紧急 ${overview?.alarms.byLevel.critical ?? 0} · 重要 ${
-              overview?.alarms.byLevel.major ?? 0
-            }`}
+            hint={`已确认 ${overview?.alarms.acknowledged ?? 0} · 紧急 ${
+              overview?.alarms.byLevel.critical ?? 0
+            } · 重要 ${overview?.alarms.byLevel.major ?? 0}`}
             accent={activeAlarms > 0 ? 'coral' : undefined}
             href="/alarms?status=active"
           />
@@ -154,7 +156,7 @@ export function DashboardPage() {
             </div>
             <a
               className="btn btn-ghost h-8"
-              href="http://localhost:3002"
+              href={emulatorUrl()}
               target="_blank"
               rel="noreferrer"
             >
@@ -201,7 +203,7 @@ export function DashboardPage() {
               </Link>
             ))}
             <a
-              href="http://localhost:3002"
+              href={emulatorUrl()}
               target="_blank"
               rel="noreferrer"
               className="group flex items-start gap-3 bg-white px-5 py-4 transition-colors hover:bg-mist-50"

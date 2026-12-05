@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import * as echarts from 'echarts';
-import { Activity, LineChart as LineChartIcon } from 'lucide-react';
+import { Activity, Download, LineChart as LineChartIcon } from 'lucide-react';
 import type {
   DeviceItem,
   LatestTelemetryItem,
   TelemetrySeries,
   ThingModel,
 } from '@iotbase/types';
-import { fetcher } from '@/lib/api';
+import { downloadFile, fetcher } from '@/lib/api';
 import { EmptyState } from '@/components/ui/Badge';
+import { toast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 
 const RANGES = [
@@ -22,12 +23,13 @@ type RangeKey = (typeof RANGES)[number]['key'];
 
 const NUMERIC_TYPES = new Set(['int', 'float', 'double', 'bool']);
 
-function toLocalDateTime(ms: number): string {
-  const date = new Date(ms);
-  const pad = (value: number, length = 2) => String(value).padStart(length, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+/**
+ * 传 ISO8601（UTC）而不是无时区的本地时间字符串：
+ * 服务端按 epoch 解析后再转换为 TDengine 所需时区，避免浏览器/API/数据库时区不一致
+ * 导致查询窗口整体偏移。
+ */
+function toIsoDateTime(ms: number): string {
+  return new Date(ms).toISOString();
 }
 
 function formatValue(value: unknown): string {
@@ -123,11 +125,16 @@ function TelemetryChart({
 }
 
 export function TelemetryPanel({ device }: { device: DeviceItem }) {
-  const { data: model } = useSWR<ThingModel>(
+  const { data: model, error: modelError, mutate: mutateModel } = useSWR<ThingModel>(
     `/products/${device.productId}/thing-model`,
     fetcher,
   );
-  const { data: latest, isLoading: latestLoading } = useSWR<{
+  const {
+    data: latest,
+    isLoading: latestLoading,
+    error: latestError,
+    mutate: mutateLatest,
+  } = useSWR<{
     items: LatestTelemetryItem[];
     updatedAt: string | null;
   }>(`/devices/${device.id}/telemetry/latest`, fetcher, { refreshInterval: 30_000 });
@@ -139,8 +146,16 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
 
   const selected = properties.find((item) => item.identifier === identifier);
 
+  // 曲线窗口的 endTime 必须随时间滑动，否则打开页面后再上报的数据永远落在窗口之外
   useEffect(() => {
-    if (identifier || properties.length === 0) return;
+    const timer = setInterval(() => setAnchor(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (properties.length === 0) return;
+    // 已选属性仍存在则保留；否则（首次进入或物模型变更）重新选择默认数值属性
+    if (identifier && properties.some((item) => item.identifier === identifier)) return;
     const preferred =
       properties.find((item) => NUMERIC_TYPES.has(item.dataType)) ?? properties[0];
     if (preferred) {
@@ -157,27 +172,75 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
   if (numeric) {
     seriesParams.set('interval', rangeMeta.interval);
     seriesParams.set('aggregate', 'avg');
-    seriesParams.set('startTime', toLocalDateTime(anchor - rangeMeta.ms));
-    seriesParams.set('endTime', toLocalDateTime(anchor));
+    seriesParams.set('startTime', toIsoDateTime(anchor - rangeMeta.ms));
+    seriesParams.set('endTime', toIsoDateTime(anchor));
   }
 
-  const { data: series, isLoading: seriesLoading } = useSWR<TelemetrySeries>(
+  const {
+    data: series,
+    isLoading: seriesLoading,
+    error: seriesError,
+    mutate: mutateSeries,
+  } = useSWR<TelemetrySeries>(
     selected && numeric ? `/devices/${device.id}/telemetry?${seriesParams.toString()}` : null,
     fetcher,
     { refreshInterval: 30_000, revalidateOnFocus: false },
   );
 
+  const [exporting, setExporting] = useState(false);
+
+  async function handleExport(): Promise<void> {
+    if (!selected) return;
+    setExporting(true);
+    try {
+      // 导出当前所选区间的原始点（不聚合），服务端最多返回 5000 条
+      const endMs = numeric ? anchor : Date.now();
+      const startMs = endMs - (numeric ? rangeMeta.ms : 24 * 3600_000);
+      await downloadFile(`/devices/${device.id}/telemetry/export`, {
+        query: {
+          identifier: selected.identifier,
+          startTime: toIsoDateTime(startMs),
+          endTime: toIsoDateTime(endMs),
+        },
+        fallbackName: `telemetry-${device.deviceId}-${selected.identifier}.csv`,
+      });
+      toast('遥测 CSV 已开始下载');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '导出失败', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <section className="panel">
       <div className="panel-head">
         <div className="panel-title">最新遥测</div>
-        <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
-          <Activity size={12} />
-          {latest?.updatedAt ? `更新于 ${latest.updatedAt}` : '等待上报'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <Activity size={12} />
+            {latest?.updatedAt ? `更新于 ${latest.updatedAt}` : '等待上报'}
+          </span>
+          <button
+            className="btn btn-ghost h-7"
+            onClick={() => void handleExport()}
+            disabled={!selected || exporting}
+            title="导出当前区间原始遥测（CSV，最多 5000 条）"
+          >
+            <Download size={12} />
+            {exporting ? '导出中…' : '导出 CSV'}
+          </button>
+        </div>
       </div>
 
-      {latest && latest.items.length > 0 ? (
+      {latestError ? (
+        <div className="flex items-center justify-between gap-3 border-b border-mist-200 bg-coral-100/40 px-4 py-3 text-[12px] text-coral-600">
+          <span>最新遥测加载失败：{latestError.message}</span>
+          <button className="btn btn-ghost h-7" onClick={() => void mutateLatest()}>
+            重试
+          </button>
+        </div>
+      ) : latest && latest.items.length > 0 ? (
         <div className="grid grid-cols-2 gap-px border-b border-mist-200 bg-mist-100 md:grid-cols-4">
           {latest.items.slice(0, 8).map((item) => (
             <div key={item.identifier} className="bg-white px-4 py-3">
@@ -203,7 +266,14 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
         )
       )}
 
-      {properties.length === 0 ? (
+      {modelError ? (
+        <div className="flex items-center justify-between gap-3 px-4 py-6 text-[12px] text-coral-600">
+          <span>物模型加载失败：{modelError.message}</span>
+          <button className="btn btn-ghost h-7" onClick={() => void mutateModel()}>
+            重试
+          </button>
+        </div>
+      ) : properties.length === 0 ? (
         <div className="px-4 py-6 text-center text-[12px] text-slate-400">
           产品尚未定义属性，请先在物模型中添加属性。
         </div>
@@ -251,6 +321,13 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
           {!numeric ? (
             <div className="rounded-xs border border-dashed border-mist-200 px-4 py-8 text-center text-[12px] text-slate-400">
               该属性为非数值类型，仅展示最新值。
+            </div>
+          ) : seriesError ? (
+            <div className="flex h-[240px] flex-col items-center justify-center gap-2 text-center">
+              <p className="text-[12px] text-coral-600">时序数据加载失败：{seriesError.message}</p>
+              <button className="btn btn-ghost h-7" onClick={() => void mutateSeries()}>
+                重试
+              </button>
             </div>
           ) : seriesLoading && !series ? (
             <div className="flex h-[240px] items-center justify-center text-[12px] text-slate-400">

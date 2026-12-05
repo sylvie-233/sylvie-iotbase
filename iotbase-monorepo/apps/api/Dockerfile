@@ -1,7 +1,7 @@
 
 # 基础镜像可通过构建参数替换为国内镜像站，例如：
-#   docker compose build --build-arg NODE_IMAGE=docker.m.daocloud.io/library/node:22-alpine
-ARG NODE_IMAGE=node:22-alpine
+#   docker compose build --build-arg NODE_IMAGE=docker.m.daocloud.io/library/node:24-alpine
+ARG NODE_IMAGE=node:24-alpine
 
 # ---------- 构建阶段：安装依赖并构建 API 及其 workspace 依赖 ----------
 FROM ${NODE_IMAGE} AS build

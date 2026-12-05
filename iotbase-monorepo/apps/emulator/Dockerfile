@@ -1,6 +1,6 @@
 
 # 基础镜像可通过构建参数替换为国内镜像站
-ARG NODE_IMAGE=node:22-alpine
+ARG NODE_IMAGE=node:24-alpine
 
 # ---------- 构建阶段 ----------
 FROM ${NODE_IMAGE} AS build

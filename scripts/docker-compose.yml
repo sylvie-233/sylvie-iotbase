@@ -105,7 +105,7 @@ services:
       dockerfile: apps/api/Dockerfile
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
     image: iotbase-api:local
     container_name: iotbase-api
     restart: unless-stopped
@@ -164,8 +164,8 @@ services:
       dockerfile: apps/console/Dockerfile
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
-        NGINX_IMAGE: ${NGINX_IMAGE:-nginx:1.27-alpine}
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+        NGINX_IMAGE: ${NGINX_IMAGE:-nginx:1.29}
     image: iotbase-console:local
     container_name: iotbase-console
     restart: unless-stopped
@@ -178,7 +178,7 @@ services:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health | grep -q ok"]
+      test: ["CMD-SHELL", "if command -v bash >/dev/null 2>&1; then timeout 2 bash -c '</dev/tcp/127.0.0.1/80'; else wget -qO- http://127.0.0.1/health | grep -q ok; fi"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -192,7 +192,7 @@ services:
       dockerfile: apps/emulator/Dockerfile
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
         API_BASE_URL: http://api:3000
     image: iotbase-emulator:local
     container_name: iotbase-emulator

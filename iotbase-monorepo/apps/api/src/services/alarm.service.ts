@@ -290,6 +290,16 @@ function sanitizeConditions(ruleType: string, input: AlarmRuleInput): RuleCondit
   return conditions;
 }
 
+function sanitizeActionWhen(raw: RuleCondition | undefined): RuleCondition | undefined {
+  if (!raw || !raw.identifier || !THRESHOLD_OPERATORS.has(raw.operator)) return undefined;
+  if (raw.value === undefined || raw.value === null) return undefined;
+  return {
+    identifier: String(raw.identifier).slice(0, 64),
+    operator: raw.operator,
+    value: raw.value,
+  };
+}
+
 function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
   const actions: RuleAction[] = [];
   for (const action of (raw ?? []).slice(0, 10)) {
@@ -300,6 +310,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           type: 'alarm',
           level: action.level,
           content: action.content?.slice(0, 255),
+          when: sanitizeActionWhen(action.when),
         });
         break;
       case 'notify':
@@ -307,6 +318,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           type: 'notify',
           title: action.title?.slice(0, 128),
           content: action.content?.slice(0, 1000),
+          when: sanitizeActionWhen(action.when),
         });
         break;
       case 'http':
@@ -318,6 +330,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           body: action.body?.slice(0, 4000),
           headers: action.headers,
           retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
+          when: sanitizeActionWhen(action.when),
         });
         break;
       case 'mqtt':
@@ -327,6 +340,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           topic: action.topic.slice(0, 256),
           payload: action.payload?.slice(0, 4000),
           retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
+          when: sanitizeActionWhen(action.when),
         });
         break;
       case 'transform':
@@ -338,6 +352,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
               String(value).slice(0, 500),
             ]),
           ),
+          when: sanitizeActionWhen(action.when),
         });
         break;
       case 'command':
@@ -347,6 +362,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           kind: action.kind === 'service' ? 'service' : 'property-set',
           identifier: action.identifier?.slice(0, 64),
           params: action.params ?? {},
+          when: sanitizeActionWhen(action.when),
         });
         break;
       default:
@@ -1059,10 +1075,17 @@ class AlarmService {
     logic: RuleConditionLogic,
   ): Promise<void> {
     const actions = this.runtimeActions(rule);
-    const actionResults: Array<{ type: string; ok: boolean; error?: string }> = [];
+    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> = [];
     const vars: Record<string, unknown> = {};
 
     for (const action of actions) {
+      if (action.when) {
+        const gate = evaluateConditions([action.when], 'AND', source);
+        if (!gate.matched) {
+          actionResults.push({ type: action.type, ok: true, skipped: true });
+          continue;
+        }
+      }
       try {
         await this.executeAction(rule, device, action, triggerType, source, results, logic, vars);
         actionResults.push({ type: action.type, ok: true });

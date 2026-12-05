@@ -21,20 +21,30 @@ export type RuleConditionLogic = 'AND' | 'OR';
 
 /** 规则动作 */
 export type RuleAction =
-  | { type: 'alarm'; level?: AlarmLevel; content?: string }
-  | { type: 'notify'; title?: string; content?: string }
-  | { type: 'http'; url: string; method?: 'POST' | 'PUT'; body?: string; headers?: Record<string, string>; retry?: number }
-  | { type: 'mqtt'; topic: string; payload?: string; retry?: number }
+  | { type: 'alarm'; level?: AlarmLevel; content?: string; when?: RuleCondition }
+  | { type: 'notify'; title?: string; content?: string; when?: RuleCondition }
+  | {
+      type: 'http';
+      url: string;
+      method?: 'POST' | 'PUT';
+      body?: string;
+      headers?: Record<string, string>;
+      retry?: number;
+      when?: RuleCondition;
+    }
+  | { type: 'mqtt'; topic: string; payload?: string; retry?: number; when?: RuleCondition }
   | {
       type: 'command';
       kind: 'service' | 'property-set';
       identifier?: string;
       params?: Record<string, unknown>;
+      when?: RuleCondition;
     }
   | {
       /** 变量转换动作：将模板渲染结果写入本次执行的 vars，供后续动作模板使用（不执行任意代码） */
       type: 'transform';
       mapping: Record<string, string>;
+      when?: RuleCondition;
     };
 
 export interface AlarmRuleItem {

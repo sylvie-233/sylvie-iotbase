@@ -309,6 +309,11 @@ export function RuleDesignerPage() {
                           : action.type === 'alarm'
                             ? action.level ?? trigger.level
                             : ''}
+                {action.when && (
+                  <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                    仅当 {action.when.identifier} {action.when.operator} {String(action.when.value)}
+                  </div>
+                )}
               </div>
             </div>
           ),
@@ -990,6 +995,97 @@ export function RuleDesignerPage() {
                   <option value="command">设备指令</option>
                   <option value="transform">变量转换</option>
                 </select>
+              </div>
+
+              <div className="rounded-xs border border-mist-200 bg-mist-50/50 px-3 py-2.5">
+                <label className="flex items-center gap-2 text-[12px] text-slate-700">
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    checked={Boolean(selectedAction.when)}
+                    onChange={(event) => {
+                      if (event.target.checked) {
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          when: {
+                            identifier: identifierOptions[0]?.value ?? '',
+                            operator: '>',
+                            value: 0,
+                          },
+                        });
+                      } else {
+                        const copy = { ...selectedAction } as Record<string, unknown>;
+                        delete copy.when;
+                        updateAction(selected.index, copy as unknown as RuleAction);
+                      }
+                    }}
+                  />
+                  仅当条件满足时执行（动作级分支）
+                </label>
+                {selectedAction.when && (
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="label">标识符</label>
+                      <input
+                        className="input h-8 font-mono text-[11px]"
+                        list="rule-action-when-params"
+                        value={selectedAction.when.identifier}
+                        onChange={(event) =>
+                          updateAction(selected.index, {
+                            ...selectedAction,
+                            when: { ...selectedAction.when!, identifier: event.target.value },
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="label">运算符</label>
+                      <select
+                        className="input h-8"
+                        value={selectedAction.when.operator}
+                        onChange={(event) =>
+                          updateAction(selected.index, {
+                            ...selectedAction,
+                            when: {
+                              ...selectedAction.when!,
+                              operator: event.target.value as RuleCondition['operator'],
+                            },
+                          })
+                        }
+                      >
+                        {operatorOptions.map((operator) => (
+                          <option key={operator} value={operator}>
+                            {operator}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label">比较值</label>
+                      <input
+                        className="input h-8"
+                        value={String(selectedAction.when.value)}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          const numeric = Number(raw);
+                          updateAction(selected.index, {
+                            ...selectedAction,
+                            when: {
+                              ...selectedAction.when!,
+                              value:
+                                raw.trim() !== '' && Number.isFinite(numeric) ? numeric : raw,
+                            },
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                <datalist id="rule-action-when-params">
+                  {identifierOptions.map((item) => (
+                    <option key={item.value} value={item.value} />
+                  ))}
+                </datalist>
               </div>
 
               {selectedAction.type === 'alarm' && (

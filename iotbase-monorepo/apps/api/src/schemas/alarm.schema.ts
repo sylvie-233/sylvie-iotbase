@@ -17,11 +17,13 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     type: z.literal('alarm'),
     level: alarmLevelEnum.optional(),
     content: z.string().max(255).optional(),
+    when: ruleConditionSchema.optional(),
   }),
   z.object({
     type: z.literal('notify'),
     title: z.string().max(128).optional(),
     content: z.string().max(1000).optional(),
+    when: ruleConditionSchema.optional(),
   }),
   z.object({
     type: z.literal('http'),
@@ -34,22 +36,26 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     body: z.string().max(4000).optional(),
     headers: z.record(z.string()).optional(),
     retry: z.number().int().min(0).max(3).optional(),
+    when: ruleConditionSchema.optional(),
   }),
   z.object({
     type: z.literal('mqtt'),
     topic: z.string().min(1).max(256),
     payload: z.string().max(4000).optional(),
     retry: z.number().int().min(0).max(3).optional(),
+    when: ruleConditionSchema.optional(),
   }),
   z.object({
     type: z.literal('command'),
     kind: z.enum(['service', 'property-set']),
     identifier: z.string().max(64).optional(),
     params: z.record(z.unknown()).optional(),
+    when: ruleConditionSchema.optional(),
   }),
   z.object({
     type: z.literal('transform'),
     mapping: z.record(z.string().max(500)),
+    when: ruleConditionSchema.optional(),
   }),
 ]);
 

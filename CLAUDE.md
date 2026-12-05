@@ -174,7 +174,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 - Next.js 15 App Router + Tailwind v4 + Zustand（persist，`skipHydration` 后手动 rehydrate）+ Motion；端口 3002。`next.config.ts` 将 `/api/*` rewrites 到 `API_BASE_URL`（默认 127.0.0.1:3000），因此浏览器不需要 CORS 配置。
 - 浏览器通过 **MQTT over WebSocket** 直连 EMQX 8083 端口（`ws://localhost:8083/mqtt`，设置里可改），使用与真实设备相同的一机一密凭证（clientId=deviceId / username=productKey / password=secret），EMQX 认证/ACL 回调照常生效。
-- 预设：`src/lib/presets.ts` 定义电灯 / 风扇 / 空调 / 传感器四类模板（物模型 + 默认状态 + 上报/指令行为），添加设备时自动创建「模拟·」开头的产品并写入物模型；已有产品按属性标识符猜测类型（brightness / speed / target_temperature / humidity），否则为通用设备（按物模型动态生成控制项）。
+- 预设：`src/lib/presets.ts` + `preset-extra.ts` 定义电灯 / 风扇 / 空调 / 传感器 / 插座 / 烟雾 / 门窗 / 窗帘 / 净化器 / 门锁十类模板（物模型 + 默认状态 + 上报/指令行为），添加设备时自动创建「模拟·」开头的产品并写入物模型；已有产品按属性标识符猜测类型，否则为通用设备（按物模型动态生成控制项）。
 - 引擎 `src/lib/engine.ts`：每台设备一个 mqtt client，断线自动重连；周期上报 `property/post`，处理 `property/set` 与 `service/{id}/call` 并发布对应 reply（code 0/200）；本地操作经 `setLocal` 防抖补报；日志与计数写回 store（每设备最多 80 条）。
 - 状态与凭证仅存本机 `localStorage`（`iotbase_emulator_v1`），秘密值不要依赖它做生产安全；移除本机模拟不会删除平台设备。
 - 视觉规范：暗色「工作室」主题（`#060a10` 底 + 琥珀 `#f2b455` / 青 `#5fd0c3` / 冰蓝 `#63b3ff` / 紫 `#a48cff`），CSS/SVG 设备艺术（灯泡发光、风扇随档位变速、空调气流、传感器双环仪表），卡片弹簧入场与指令闪烁动效。
@@ -185,7 +185,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 表：`iot_scene`（名称/描述/背景图 data URL/缩略图/画布宽高）与 `iot_scene_device`（场景 + 设备 + 百分比坐标 x/y + 标签/图标，`(scene_id, device_pk)` 唯一）。
 - 平面图以压缩后的 JPEG Data URL 存 MySQL（`MEDIUMTEXT`），不依赖文件卷；列表接口只返回缩略图，详情返回完整平面图。
 - API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
-- 控制台：`/scenes` 列表与 `/scenes/:id` 平面图（`pages/scenes/*`）；编辑模式支持上传平面图、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
+- 控制台：`/scenes` 列表与 `/scenes/:id` 平面图（`pages/scenes/*`）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，墙体线段 + 房间矩形，百分比坐标）、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
 
 ## 控制台交互约定
 
@@ -195,6 +195,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - `Modal` 统一焦点管理：打开时聚焦首个输入或 `[data-autofocus]`，Tab 循环、Esc 关闭、关闭后恢复焦点；危险确认弹窗默认聚焦「取消」。
 - 401 由 `lib/api.ts` 清除 Token 并派发 `iotbase:unauthorized`，`AuthProvider` 统一登出，`ProtectedRoute` 跳转登录并记录来源路径。
 - 侧栏与命令面板按权限点过滤；`routePermission()` 定义路由所需权限，`AppLayout` 对无权限 URL 渲染统一 403 页。设备详情使用 `?tab=overview|telemetry|events|commands|shadow|info` 深链。
+- 实时流刷新 SWR 时必须使用 `mutate(filter)`（单参数）只触发 revalidate；传 `mutate(filter, undefined, opts)` 会先把匹配缓存置为 undefined，导致设备详情/表单短暂卸载重建（输入被清空）。
 - 顶栏显示实时流状态（实时 / 连接中 / 离线）；大盘包含近 7 天告警趋势与产品设备排行。窄屏隐藏设备列表的标签/最近活跃列、告警列表的规则/次数列。
 - 根节点挂 `ErrorBoundary`；Toast 容器 `role=status aria-live=polite`；文档标题随路由更新为「页面 · IoTBase 控制台」。
 

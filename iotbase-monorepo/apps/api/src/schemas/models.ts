@@ -430,5 +430,6 @@ export const sceneDeviceSchema = z.object({
 export const sceneDetailSchema = sceneListItemSchema.extend({
   backgroundData: z.string().nullable(),
   backgroundName: z.string().nullable(),
+  drawing: z.any().nullable(),
   devices: z.array(sceneDeviceSchema),
 });

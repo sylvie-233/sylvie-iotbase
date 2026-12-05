@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS iot_scene (
   background_data MEDIUMTEXT DEFAULT NULL COMMENT '平面图 data URL',
   thumbnail_data MEDIUMTEXT DEFAULT NULL COMMENT '缩略图 data URL',
   background_name VARCHAR(128) DEFAULT NULL,
+  drawing_data JSON DEFAULT NULL COMMENT '墙体/房间绘制数据',
   width INT NOT NULL DEFAULT 1600,
   height INT NOT NULL DEFAULT 1000,
   created_by BIGINT UNSIGNED DEFAULT NULL,

@@ -2,6 +2,7 @@ import type {
   DeviceStatus,
   SceneDetail,
   SceneDeviceItem,
+  SceneDrawing,
   SceneInput,
   SceneLayoutDevice,
   SceneListItem,
@@ -70,6 +71,7 @@ class SceneService {
       deviceCount: devices.length,
       backgroundData: row.background_data,
       backgroundName: row.background_name,
+      drawing: parseJson<SceneDrawing | null>(row.drawing_data, null),
       devices: devices.map(toDeviceItem),
     };
   }
@@ -84,6 +86,7 @@ class SceneService {
       backgroundData: input.backgroundData ?? null,
       thumbnailData: input.thumbnailData ?? null,
       backgroundName: input.backgroundName ?? null,
+      drawingData: input.drawing ? JSON.stringify(input.drawing) : null,
       width: input.width ?? 1600,
       height: input.height ?? 1000,
       createdBy: operatorId,
@@ -108,6 +111,14 @@ class SceneService {
         input.thumbnailData !== undefined ? input.thumbnailData : row.thumbnail_data,
       backgroundName:
         input.backgroundName !== undefined ? input.backgroundName : row.background_name,
+      drawingData:
+        input.drawing !== undefined
+          ? input.drawing
+            ? JSON.stringify(input.drawing)
+            : null
+          : row.drawing_data
+            ? JSON.stringify(row.drawing_data)
+            : null,
       width: input.width ?? row.width,
       height: input.height ?? row.height,
       at: nowDateTime(),
@@ -175,6 +186,10 @@ class SceneService {
         backgroundData: row.background_data,
         thumbnailData: row.thumbnail_data,
         backgroundName: row.background_name,
+        drawingData:
+          row.drawing_data !== null && row.drawing_data !== undefined
+            ? JSON.stringify(row.drawing_data)
+            : null,
         width: row.width,
         height: row.height,
         at,
@@ -183,6 +198,18 @@ class SceneService {
     });
     return this.get(id);
   }
+}
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return raw as T;
 }
 
 function toArgs(fragment: { sql: string; params: unknown[] }): [string, unknown[]] {

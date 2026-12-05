@@ -5,6 +5,27 @@ const imageDataSchema = z
   .max(8_000_000)
   .regex(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '必须是图片 Data URL');
 
+const point = z.number().min(0).max(100);
+const sceneWallSchema = z.object({
+  id: z.string().max(64),
+  x1: point,
+  y1: point,
+  x2: point,
+  y2: point,
+});
+const sceneRoomSchema = z.object({
+  id: z.string().max(64),
+  x: point,
+  y: point,
+  width: z.number().min(0).max(100),
+  height: z.number().min(0).max(100),
+  label: z.string().max(64),
+});
+export const sceneDrawingSchema = z.object({
+  walls: z.array(sceneWallSchema).max(500),
+  rooms: z.array(sceneRoomSchema).max(200),
+});
+
 export const sceneCreateSchema = z.object({
   name: z.string().min(1, '请输入场景名称').max(64),
   description: z.string().max(255).nullish(),
@@ -13,6 +34,7 @@ export const sceneCreateSchema = z.object({
   backgroundName: z.string().max(128).nullish(),
   width: z.number().int().min(200).max(4000).optional(),
   height: z.number().int().min(200).max(4000).optional(),
+  drawing: sceneDrawingSchema.nullish(),
 });
 
 export const sceneUpdateSchema = z.object({
@@ -23,6 +45,7 @@ export const sceneUpdateSchema = z.object({
   backgroundName: z.string().max(128).nullish(),
   width: z.number().int().min(200).max(4000).optional(),
   height: z.number().int().min(200).max(4000).optional(),
+  drawing: sceneDrawingSchema.nullish(),
 });
 
 export const sceneLayoutSchema = z.object({

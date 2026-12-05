@@ -32,6 +32,8 @@ export async function compressImage(
   return { dataUrl: canvas.toDataURL('image/jpeg', quality), width, height };
 }
 
+import type { SceneRoom, SceneWall } from '@iotbase/types';
+
 export interface SceneExportMarker {
   x: number;
   y: number;
@@ -52,6 +54,8 @@ export async function exportScenePng(input: {
   width: number;
   height: number;
   title: string;
+  walls?: SceneWall[];
+  rooms?: SceneRoom[];
   markers: SceneExportMarker[];
 }): Promise<void> {
   const width = Math.min(Math.max(input.width, 400), 2400);
@@ -90,6 +94,34 @@ export async function exportScenePng(input: {
       context.lineTo(width, y);
       context.stroke();
     }
+  }
+
+  // 房间与墙体（先画在设备节点下方）
+  for (const room of input.rooms ?? []) {
+    const x = (room.x / 100) * width;
+    const y = (room.y / 100) * height;
+    const w = (room.width / 100) * width;
+    const h = (room.height / 100) * height;
+    context.fillStyle = 'rgba(18, 145, 143, 0.08)';
+    context.fillRect(x, y, w, h);
+    context.strokeStyle = '#0e7c7b';
+    context.lineWidth = 2;
+    context.strokeRect(x, y, w, h);
+    if (room.label) {
+      context.fillStyle = '#0a6463';
+      context.font = '600 14px system-ui, sans-serif';
+      context.textBaseline = 'top';
+      context.fillText(room.label.slice(0, 16), x + 8, y + 8);
+    }
+  }
+  context.strokeStyle = '#0b1f33';
+  context.lineWidth = 4;
+  context.lineCap = 'round';
+  for (const wall of input.walls ?? []) {
+    context.beginPath();
+    context.moveTo((wall.x1 / 100) * width, (wall.y1 / 100) * height);
+    context.lineTo((wall.x2 / 100) * width, (wall.y2 / 100) * height);
+    context.stroke();
   }
 
   // 标题

@@ -28,9 +28,33 @@ export interface SceneDeviceItem {
   icon: string | null;
 }
 
+/** 平面图绘制：墙体线段与房间矩形（百分比坐标 0-100） */
+export interface SceneWall {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface SceneRoom {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  label: string;
+}
+
+export interface SceneDrawing {
+  walls: SceneWall[];
+  rooms: SceneRoom[];
+}
+
 export interface SceneDetail extends SceneListItem {
   backgroundData: string | null;
   backgroundName: string | null;
+  drawing: SceneDrawing | null;
   devices: SceneDeviceItem[];
 }
 
@@ -42,6 +66,7 @@ export interface SceneInput {
   backgroundName?: string | null;
   width?: number;
   height?: number;
+  drawing?: SceneDrawing | null;
 }
 
 export interface SceneLayoutDevice {

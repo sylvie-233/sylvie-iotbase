@@ -7,6 +7,7 @@ export interface SceneRow {
   background_data: string | null;
   thumbnail_data: string | null;
   background_name: string | null;
+  drawing_data: unknown;
   width: number;
   height: number;
   created_at: string;
@@ -51,20 +52,22 @@ export const sqlInsertScene = (input: {
   backgroundData: string | null;
   thumbnailData: string | null;
   backgroundName: string | null;
+  drawingData: string | null;
   width: number;
   height: number;
   createdBy: number | null;
   at: string;
 }): SqlFragment => ({
   sql: `INSERT INTO iot_scene
-        (name, description, background_data, thumbnail_data, background_name, width, height, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (name, description, background_data, thumbnail_data, background_name, drawing_data, width, height, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   params: [
     input.name,
     input.description,
     input.backgroundData,
     input.thumbnailData,
     input.backgroundName,
+    input.drawingData,
     input.width,
     input.height,
     input.createdBy,
@@ -80,13 +83,14 @@ export const sqlUpdateScene = (input: {
   backgroundData: string | null;
   thumbnailData: string | null;
   backgroundName: string | null;
+  drawingData: string | null;
   width: number;
   height: number;
   at: string;
 }): SqlFragment => ({
   sql: `UPDATE iot_scene SET
           name = ?, description = ?, background_data = ?, thumbnail_data = ?,
-          background_name = ?, width = ?, height = ?, updated_at = ?
+          background_name = ?, drawing_data = ?, width = ?, height = ?, updated_at = ?
         WHERE id = ?`,
   params: [
     input.name,
@@ -94,6 +98,7 @@ export const sqlUpdateScene = (input: {
     input.backgroundData,
     input.thumbnailData,
     input.backgroundName,
+    input.drawingData,
     input.width,
     input.height,
     input.at,

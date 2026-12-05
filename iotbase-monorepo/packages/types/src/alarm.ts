@@ -163,6 +163,8 @@ export interface RuleActionStat {
   type: string;
   ok: number;
   fail: number;
+  /** 动作级分支条件未命中而跳过的次数 */
+  skipped: number;
 }
 
 export interface RuleStats {

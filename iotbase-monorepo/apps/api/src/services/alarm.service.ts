@@ -628,13 +628,17 @@ class AlarmService {
     ]);
 
     const trendMap = new Map(trendRows.map((row) => [String(row.day), Number(row.total) || 0]));
-    const actionMap = new Map<string, { ok: number; fail: number }>();
+    const actionMap = new Map<string, { ok: number; fail: number; skipped: number }>();
     for (const row of recentRows) {
-      const results = parseJson<Array<{ type?: string; ok?: boolean }>>(row.action_result, []);
+      const results = parseJson<Array<{ type?: string; ok?: boolean; skipped?: boolean }>>(
+        row.action_result,
+        [],
+      );
       for (const item of results) {
         if (!item?.type) continue;
-        const stat = actionMap.get(item.type) ?? { ok: 0, fail: 0 };
-        if (item.ok) stat.ok += 1;
+        const stat = actionMap.get(item.type) ?? { ok: 0, fail: 0, skipped: 0 };
+        if (item.skipped) stat.skipped += 1;
+        else if (item.ok) stat.ok += 1;
         else stat.fail += 1;
         actionMap.set(item.type, stat);
       }

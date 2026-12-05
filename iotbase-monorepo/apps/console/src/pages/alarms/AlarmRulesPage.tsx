@@ -950,7 +950,7 @@ function RuleStatsModal({
           </div>
 
           <div>
-            <div className="mb-2 text-[12px] text-slate-600">动作成功 / 失败</div>
+            <div className="mb-2 text-[12px] text-slate-600">动作成功 / 失败 / 跳过</div>
             {data.actionStats.length === 0 ? (
               <p className="text-[12px] text-slate-400">暂无动作执行数据</p>
             ) : (
@@ -960,6 +960,7 @@ function RuleStatsModal({
                     <th>动作</th>
                     <th>成功</th>
                     <th>失败</th>
+                    <th>跳过</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -968,6 +969,7 @@ function RuleStatsModal({
                       <td className="text-[12px]">{actionLabel[stat.type] ?? stat.type}</td>
                       <td className="data-num text-[12px] text-teal-700">{stat.ok}</td>
                       <td className="data-num text-[12px] text-coral-600">{stat.fail}</td>
+                      <td className="data-num text-[12px] text-slate-400">{stat.skipped}</td>
                     </tr>
                   ))}
                 </tbody>

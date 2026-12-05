@@ -1,5 +1,10 @@
 import { z } from '@hono/zod-openapi';
 import { apiResponseSchema } from '../utils/response.js';
+import {
+  thingEventSchema,
+  thingPropertySchema,
+  thingServiceSchema,
+} from './product.schema.js';
 
 export const authUserSchema = z.object({
   id: z.number(),
@@ -64,6 +69,43 @@ export const auditLogSchema = z.object({
   detail: z.unknown().nullable(),
   createdAt: z.string(),
 });
+
+export const productDetailSchema = z.object({
+  id: z.number(),
+  productKey: z.string(),
+  name: z.string(),
+  category: z.string().nullable(),
+  description: z.string().nullable(),
+  status: z.enum(['dev', 'published', 'disabled']),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  deviceCount: z.number(),
+  thingCounts: z.object({
+    property: z.number(),
+    service: z.number(),
+    event: z.number(),
+  }),
+});
+
+const thingPropertyResponseSchema = thingPropertySchema.extend({
+  id: z.number().optional(),
+});
+
+const thingServiceResponseSchema = thingServiceSchema.extend({
+  id: z.number().optional(),
+});
+
+const thingEventResponseSchema = thingEventSchema.extend({
+  id: z.number().optional(),
+});
+
+export const thingModelResponseSchema = apiResponseSchema(
+  z.object({
+    properties: z.array(thingPropertyResponseSchema),
+    services: z.array(thingServiceResponseSchema),
+    events: z.array(thingEventResponseSchema),
+  }),
+);
 
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(

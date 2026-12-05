@@ -75,6 +75,15 @@ pnpm dev                      # api:3000 · console:3001
 - 登录接口按 IP + 用户名限流（10 次 / 5 分钟）。
 - 权限点种子在 `scripts/init/01-auth.sql`，新增模块时同步追加权限点并授予 admin 角色（`INSERT IGNORE ... WHERE r.code='admin'`）。
 
+## 产品与物模型
+
+- 产品 `iot_product`：`product_key` 创建时生成（12 位大写字母数字）或用户指定（8-32 位大写字母数字），不可修改；状态 `dev / published / disabled`。
+- 物模型 `iot_thing_model` 一张表承载三类元素：`kind=property/service/event`，`(product_id, kind, identifier)` 唯一；标识符全局不可重复，规则 `^[a-zA-Z][a-zA-Z0-9_]*$`。
+- 物模型保存为「全量替换」：前端提交完整 `{ properties, services, events }`，服务端在事务内删除后重建。
+- 属性规格（单位 / 最值 / 步长）存 `specs` JSON；服务入参 / 出参存 `input_schema` / `output_schema` JSON；事件参数存 `output_schema`。
+- MySQL 连接启用 `jsonStrings: true`，JSON 列以字符串返回；读取时仍需兼容对象形态（`parseJson` 同时处理 string / object）。
+- 设备接入 Topic 中的 `productKey` 取产品 `product_key`，`deviceId` 取设备表的 `device_id`。
+
 ## Git 工作流
 
 直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

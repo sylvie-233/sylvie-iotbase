@@ -184,6 +184,11 @@
     background-color: var(--color-teal-700);
   }
 
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
   .btn-ghost {
     background-color: white;
     border-color: var(--color-mist-200);

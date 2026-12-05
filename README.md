@@ -68,7 +68,7 @@ API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localho
 
 - [x] M0 工程骨架与中间件编排
 - [x] M1 认证与 RBAC（用户 / 角色 / 权限点 / 审计）
-- [ ] M2 物模型与产品
+- [x] M2 物模型与产品
 - [ ] M3 设备管理与设备影子
 - [ ] M4 MQTT 接入与时序数据
 - [ ] M5 指令下发与影子同步

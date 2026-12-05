@@ -54,7 +54,7 @@ export interface AuditLogRow {
   status: number;
   ip: string | null;
   user_agent: string | null;
-  detail: string | null;
+  detail: unknown;
   created_at: string;
 }
 

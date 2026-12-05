@@ -10,6 +10,7 @@ import { requestLoggerMiddleware } from './middleware/request-logger.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerProductRoutes } from './routes/product.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
 import { logger } from './utils/logger.js';
@@ -27,6 +28,7 @@ async function main(): Promise<void> {
   registerUserRoutes(app);
   registerRoleRoutes(app);
   registerAuditRoutes(app);
+  registerProductRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);

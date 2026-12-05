@@ -7,6 +7,8 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { AuditLogsPage } from './pages/system/AuditLogsPage';
 import { RolesPage } from './pages/system/RolesPage';
 import { UsersPage } from './pages/system/UsersPage';
+import { ProductDetailPage } from './pages/products/ProductDetailPage';
+import { ProductsPage } from './pages/products/ProductsPage';
 
 export default function App() {
   return (
@@ -21,6 +23,8 @@ export default function App() {
           }
         >
           <Route index element={<DashboardPage />} />
+          <Route path="products" element={<ProductsPage />} />
+          <Route path="products/:id" element={<ProductDetailPage />} />
           <Route path="system/users" element={<UsersPage />} />
           <Route path="system/roles" element={<RolesPage />} />
           <Route path="system/audit" element={<AuditLogsPage />} />

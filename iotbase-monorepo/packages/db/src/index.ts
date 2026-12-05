@@ -32,6 +32,7 @@ export class Db {
       timezone: '+08:00',
       dateStrings: true,
       decimalNumbers: true,
+      jsonStrings: true,
     });
   }
 

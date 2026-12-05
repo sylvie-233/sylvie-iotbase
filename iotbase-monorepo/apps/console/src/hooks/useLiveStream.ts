@@ -44,7 +44,8 @@ export function useLiveStream(): void {
           return;
         }
         if (event === 'alarm.changed') {
-          schedule(['/alarms']);
+          // 数字孪生场景同时叠加告警，需要一起刷新
+          schedule(['/alarms', '/scenes']);
           return;
         }
         if (

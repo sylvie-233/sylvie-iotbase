@@ -37,7 +37,7 @@ export const navGroups: NavGroup[] = [
     title: '设备接入',
     items: [
       { label: '产品与物模型', to: '/products', icon: <Boxes size={16} strokeWidth={1.8} /> },
-      { label: '设备管理', icon: <Cpu size={16} strokeWidth={1.8} />, disabled: true },
+      { label: '设备管理', to: '/devices', icon: <Cpu size={16} strokeWidth={1.8} /> },
     ],
   },
   {
@@ -66,6 +66,7 @@ export const navGroups: NavGroup[] = [
 export const pageTitles: Record<string, string> = {
   '/': '平台概览',
   '/products': '产品与物模型',
+  '/devices': '设备管理',
   '/system/users': '用户管理',
   '/system/roles': '角色权限',
   '/system/audit': '审计日志',

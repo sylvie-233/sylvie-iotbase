@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLoggerMiddleware } from './middleware/request-logger.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
+import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerProductRoutes } from './routes/product.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
@@ -29,6 +30,7 @@ async function main(): Promise<void> {
   registerRoleRoutes(app);
   registerAuditRoutes(app);
   registerProductRoutes(app);
+  registerDeviceRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);

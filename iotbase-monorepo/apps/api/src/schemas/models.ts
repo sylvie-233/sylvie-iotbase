@@ -107,6 +107,39 @@ export const thingModelResponseSchema = apiResponseSchema(
   }),
 );
 
+export const deviceSchema = z.object({
+  id: z.number(),
+  productId: z.number(),
+  productKey: z.string(),
+  productName: z.string(),
+  deviceId: z.string(),
+  deviceName: z.string(),
+  status: z.enum(['inactive', 'online', 'offline', 'disabled']),
+  tags: z.array(z.string()),
+  remark: z.string().nullable(),
+  firmwareVersion: z.string().nullable(),
+  lastSeenAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const deviceCredentialSchema = z.object({
+  device: deviceSchema,
+  secret: z.string(),
+});
+
+export const batchDeviceResultSchema = z.object({
+  devices: z.array(deviceCredentialSchema),
+  count: z.number(),
+});
+
+export const deviceShadowSchema = z.object({
+  desired: z.record(z.unknown()),
+  reported: z.record(z.unknown()),
+  version: z.number(),
+  updatedAt: z.string().nullable(),
+});
+
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(
     z.object({

@@ -84,6 +84,15 @@ pnpm dev                      # api:3000 · console:3001
 - MySQL 连接启用 `jsonStrings: true`，JSON 列以字符串返回；读取时仍需兼容对象形态（`parseJson` 同时处理 string / object）。
 - 设备接入 Topic 中的 `productKey` 取产品 `product_key`，`deviceId` 取设备表的 `device_id`。
 
+## 设备与影子
+
+- 设备 `iot_device`：`device_id`（16 位十六进制，全局唯一，MQTT clientId）与 `secret_hash`（sha256）；密钥只在注册 / 重置时返回一次明文，前端用凭证弹窗展示并要求保存。
+- 状态机：`inactive`（未激活）→ `online` / `offline`（由 MQTT 上下线事件维护）；`disabled` 由管理端设置，停用设备认证直接拒绝。
+- 在线设备不允许「重置为未激活」或删除；删除时同时删除影子。
+- 设备影子 `iot_device_shadow`：`desired` / `reported` 两个 JSON + `version`；期望值与上报值都用 `JSON_MERGE_PATCH` 合并并递增版本。
+- 产品列表的 `deviceCount` 来自 `iot_device` 子查询，新增设备后需 `mutate` 产品数据。
+- 批量注册最多 50 台，命名规则 `前缀-01`；返回的凭证数组可复制为 CSV。
+
 ## Git 工作流
 
 直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

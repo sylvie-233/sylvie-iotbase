@@ -38,7 +38,7 @@ const COUNT_COLUMNS = `
   (SELECT COUNT(*) FROM iot_thing_model t WHERE t.product_id = p.id AND t.kind = 'property') AS property_count,
   (SELECT COUNT(*) FROM iot_thing_model t WHERE t.product_id = p.id AND t.kind = 'service') AS service_count,
   (SELECT COUNT(*) FROM iot_thing_model t WHERE t.product_id = p.id AND t.kind = 'event') AS event_count,
-  0 AS device_count
+  (SELECT COUNT(*) FROM iot_device d WHERE d.product_id = p.id) AS device_count
 `;
 
 function productFilters(keyword?: string, status?: string): { where: string; params: unknown[] } {

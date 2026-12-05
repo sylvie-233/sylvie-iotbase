@@ -97,7 +97,11 @@ function Topbar() {
   const location = useLocation();
   const title =
     pageTitles[location.pathname] ??
-    (location.pathname.startsWith('/products/') ? '物模型' : '控制台');
+    (location.pathname.startsWith('/products/')
+      ? '物模型'
+      : location.pathname.startsWith('/devices/')
+        ? '设备详情'
+        : '控制台');
   const { data } = useHealth();
 
   const health = !data

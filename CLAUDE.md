@@ -120,13 +120,17 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 设备影子 `iot_device_shadow`：`desired` / `reported` 两个 JSON + `version`；期望值与上报值都用 `JSON_MERGE_PATCH` 合并并递增版本。
 - 产品列表的 `deviceCount` 来自 `iot_device` 子查询，新增设备后需 `mutate` 产品数据。
 - 批量注册最多 50 台，命名规则 `前缀-01`；返回的凭证数组可复制为 CSV。
+- 设备分组：`iot_device_group` + `iot_device.group_id`（单分组）；`/api/device-groups` CRUD，删除分组会把组内设备置为未分组；设备列表 `groupId` 支持具体 id 与 `-1`（未分组），`POST /api/devices/assign-group` 批量设置（最多 500 台）。
+- 设备导入导出：`GET /api/devices/export` 按筛选导出最多 5000 条 CSV；`POST /api/devices/import` 逐行校验 ProductKey/分组，单行失败不阻断其他行，成功设备返回一次性密钥与失败明细。
 
 ## MQTT 接入与时序数据
 
 - EMQX 回调接口在 `/internal/emqx/auth` 与 `/internal/emqx/acl`（不走 JWT），校验 `x-emqx-token`（`EMQX_CALLBACK_TOKEN`，与 emqx.conf 一致）。服务账号 `MQTT_USERNAME/MQTT_PASSWORD` 认证为超管并放行全部主题；设备只允许 `iot/{productKey}/{deviceId}/thing/*`。
 - EMQX 5.9 的 HTTP 认证/授权以响应体 `{"result":"allow"|"deny"}` 判定，回调必须返回 HTTP 200（4xx/5xx 会被视为 ignore），因此 deny 也返回 200。
 - 上行订阅默认使用共享订阅 `$share/{MQTT_SHARE_GROUP}/iot/+/+/thing/#`；不支持共享订阅的 broker（如 aedes）设 `MQTT_SHARE_GROUP=` 为空即可退化为普通订阅。
-- 上行处理在 `mqtt/ingest.ts`：属性上报写 TDengine + 合并影子 reported + 维护在线状态 / 最后活跃 / 消息计数；事件上报写 `device_event`；服务应答与属性设置应答通过 `events` 总线上抛（M5 命令模块订阅）。下行发布用 `publishDownlink()`，要求 API 的 MQTT 连接在线。
+- 上行处理在 `mqtt/ingest.ts`：属性上报写 TDengine + 合并影子 reported + 维护在线状态 / 最后活跃 / 消息计数；物模型已定义属性时未知标识符会被丢弃（仅记录日志与刷新最后活跃）；事件上报写 `device_event`；服务应答与属性设置应答通过 `events` 总线上抛（M5 命令模块订阅）。下行发布用 `publishDownlink()`，要求 API 的 MQTT 连接在线。
+- MQTT 客户端（`packages/mqtt` 与模拟器）开启 `reconnectOnConnackError`：EMQX 认证资源启动期短暂 down、返回 Not authorized 时仍会按 `reconnectPeriod` 重试并自动恢复。
+- 设备事件历史：`GET /api/devices/{id}/events`（`range=1h|24h|7d|30d` 或 start/end，分页）查询 TDengine `device_event`；遥测历史 `GET /api/devices/{id}/telemetry` 返回最近窗口并升序，`GET /api/devices/{id}/telemetry/export` 导出原始 CSV（最多 5000 条）。
 - TDengine 结构：库 `TDENGINE_DB`（默认 iotbase），超级表 `telemetry(ts, val, str_value)` 与 `device_event(ts, payload)`；`value` 是保留字，数值列统一叫 `val`。子表命名 `t_{deviceId}_{identifier}` / `e_{deviceId}_{eventId}`（经 safeIdentifier 清洗）。
 - 时序 SQL 全部经纯函数构建（`buildSchemaStatements` / `buildTelemetryInsertStatements` / `buildEventInsertStatement` / `buildSeriesSql`），便于单测与真实 TDengine 校验；修改列名时同步查询映射。
 - 设备模拟器：`apps/api/scripts/simulate-device.mjs <productKey> <deviceId> <secret> [broker]`，上报属性并响应 property/set、service call。
@@ -146,10 +150,11 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 规则 `iot_alarm_rule`：`threshold`（属性比较）/ `event`（物模型事件）/ `offline`（设备离线）；作用域支持产品级（可再限定设备），阈值/事件规则必须指定产品，离线规则至少指定产品或设备。
 - 规则引擎订阅内部事件：属性上报评估阈值规则（未命中则自动清除同规则同设备的未清除告警）、事件上报按事件标识与级别过滤触发、设备离线触发离线规则、设备上线自动清除离线告警。
 - 收敛：同一规则 + 同一设备存在 `active/acknowledged` 告警时只累加 `event_count` 与 `last_at`，不重复建单；告警级别 `critical/major/minor/info`。
-- 生命周期：`active → acknowledged → cleared`（支持人工确认/清除与条件恢复自动清除，`auto_cleared` 标记）。
+- 静默窗口：告警清除后 `silence_minutes` 分钟内再次触发时重新打开同一条记录（status=active、次数 +1、清空确认/清除信息），不新建记录、不重复推送；0 表示关闭。
+- 生命周期：`active → acknowledged → cleared`（支持人工确认/清除与条件恢复自动清除，`auto_cleared` 标记）；`POST /api/alarms/batch` 批量确认/清除（最多 200 条）。
 - 规则列表缓存 `alarm:rules:{productId}`（30s），规则 CRUD 后必须 `delByPrefix('alarm:rules:')` 失效。
-- 控制台：`/alarms` 台账（统计、过滤、确认/清除、详情 JSON），`/alarms/rules` 规则管理（三类规则表单、作用域与条件）。
-- Webhook：`sys_config.alarm.webhook_url` 非空时，新告警写入后 POST `{ event: 'alarm.raised', occurredAt, alarm: { id, ruleName, level, content, value, detail, device } }`，5 秒超时、失败仅记日志；收敛更新不重复推送。
+- 控制台：`/alarms` 台账（统计、近 7 天趋势、过滤、批量确认/清除、详情 JSON），`/alarms/rules` 规则管理，`/alarms/channels` 通知渠道（需 `alarm:manage`）。
+- 通知渠道：`sys_notify_channel`（generic/wecom/dingtalk/feishu，Webhook URL + enabled），`GET/POST/PUT/DELETE /api/notify-channels` 与 `POST /{id}/test`；新告警写入后并发推送到所有启用渠道（5s 超时、失败仅日志）；`sys_config.alarm.webhook_url` 仍作为通用 Webhook 并行生效；收敛更新与静默重开不推送。
 - 导出：`GET /api/alarms/export` 按筛选返回 CSV（BOM、最多 5000 条），控制台告警中心提供下载按钮；CSV 统一走 `utils/csv.ts` 转义。
 
 ## 监控大盘与系统配置
@@ -175,6 +180,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 列表深链：`/devices?status=online`、`/alarms?status=active&level=...` 初始化筛选；大盘 KPI 已接入。
 - `Modal` 统一焦点管理：打开时聚焦首个输入或 `[data-autofocus]`，Tab 循环、Esc 关闭、关闭后恢复焦点；危险确认弹窗默认聚焦「取消」。
 - 401 由 `lib/api.ts` 清除 Token 并派发 `iotbase:unauthorized`，`AuthProvider` 统一登出，`ProtectedRoute` 跳转登录并记录来源路径。
+- 侧栏与命令面板按权限点过滤；`routePermission()` 定义路由所需权限，`AppLayout` 对无权限 URL 渲染统一 403 页。设备详情使用 `?tab=overview|telemetry|events|commands|shadow|info` 深链。
 - 根节点挂 `ErrorBoundary`；Toast 容器 `role=status aria-live=polite`；文档标题随路由更新为「页面 · IoTBase 控制台」。
 
 ## Git 工作流

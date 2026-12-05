@@ -304,6 +304,13 @@ class AlarmService {
     return toRecord(row);
   }
 
+  /** 最近告警（监控大盘） */
+  async recent(limit = 5): Promise<AlarmRecordItem[]> {
+    const fragment = sqlSelectAlarmRecords({}, limit, 0);
+    const rows = await db.rows<AlarmRecordRow>(fragment.sql, fragment.params);
+    return rows.map(toRecord);
+  }
+
   async acknowledge(id: number, userId: number): Promise<AlarmRecordItem> {
     const record = await this.getRecord(id);
     if (record.status !== 'active') throw conflict('仅未确认的告警可以确认');

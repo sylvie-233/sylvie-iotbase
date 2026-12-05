@@ -120,6 +120,13 @@ pnpm dev                      # api:3000 · console:3001
 - 规则列表缓存 `alarm:rules:{productId}`（30s），规则 CRUD 后必须 `delByPrefix('alarm:rules:')` 失效。
 - 控制台：`/alarms` 台账（统计、过滤、确认/清除、详情 JSON），`/alarms/rules` 规则管理（三类规则表单、作用域与条件）。
 
+## 监控大盘与系统配置
+
+- `GET /api/dashboard/overview`：设备状态分布、产品数、今日/近 24 小时消息量、每分钟消息数与 TPS 估算、告警统计与最近 5 条告警；控制台每 10 秒刷新。
+- 消息指标由 `metrics.service` 写入 Redis 三级桶：日（`metrics:msg:day:*`）、小时（`metrics:msg:hour:*`，26h）、分钟（`metrics:msg:min:*`，180s）；`REDIS_ENABLED=false` 时退化为进程内存。
+- 系统参数 `sys_config`（键值 JSON）：种子含平台名称、时区、Broker 地址、消息保留天数、离线判定分钟、遥测默认区间；API `GET/PUT /api/system/configs`，权限点 `system:manage`，值以 JSON 读写。
+- OpenAPI 文档 `/api/docs`（Scalar），JSON `/api/openapi.json`；新增路由后无需额外维护文档。外部系统通过 `/api/auth/login` 获取 JWT 调用开放接口。
+
 ## Git 工作流
 
 直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

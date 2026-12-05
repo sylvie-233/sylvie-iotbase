@@ -12,6 +12,7 @@ import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerAlarmRoutes } from './routes/alarm.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerCommandRoutes } from './routes/command.routes.js';
+import { registerDashboardRoutes } from './routes/dashboard.routes.js';
 import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -19,6 +20,7 @@ import { registerProductRoutes } from './routes/product.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
+import { registerSystemRoutes } from './routes/system.routes.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
 
@@ -41,6 +43,8 @@ async function main(): Promise<void> {
   registerCommandRoutes(app);
   registerTelemetryRoutes(app);
   registerAlarmRoutes(app);
+  registerDashboardRoutes(app);
+  registerSystemRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);

@@ -246,6 +246,34 @@ export const alarmStatsSchema = z.object({
   }),
 });
 
+export const dashboardOverviewSchema = apiResponseSchema(
+  z.object({
+    devices: z.object({
+      total: z.number(),
+      online: z.number(),
+      offline: z.number(),
+      inactive: z.number(),
+      disabled: z.number(),
+    }),
+    products: z.number(),
+    messages: z.object({
+      today: z.number(),
+      lastMinute: z.number(),
+      tps: z.number(),
+      hourly: z.array(z.object({ time: z.string(), count: z.number() })),
+    }),
+    alarms: alarmStatsSchema.extend({ recent: z.array(alarmRecordSchema) }),
+    updatedAt: z.string(),
+  }),
+);
+
+export const systemConfigSchema = z.object({
+  key: z.string(),
+  value: z.any(),
+  description: z.string().nullable(),
+  updatedAt: z.string(),
+});
+
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(
     z.object({

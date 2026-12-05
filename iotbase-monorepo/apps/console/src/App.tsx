@@ -6,6 +6,7 @@ import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { AuditLogsPage } from './pages/system/AuditLogsPage';
 import { RolesPage } from './pages/system/RolesPage';
+import { SystemSettingsPage } from './pages/system/SystemSettingsPage';
 import { UsersPage } from './pages/system/UsersPage';
 import { ProductDetailPage } from './pages/products/ProductDetailPage';
 import { ProductsPage } from './pages/products/ProductsPage';
@@ -36,6 +37,7 @@ export default function App() {
           <Route path="system/users" element={<UsersPage />} />
           <Route path="system/roles" element={<RolesPage />} />
           <Route path="system/audit" element={<AuditLogsPage />} />
+          <Route path="system/settings" element={<SystemSettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

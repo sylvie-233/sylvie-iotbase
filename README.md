@@ -85,7 +85,26 @@ node scripts/simulate-device.mjs <productKey> <deviceId> <deviceSecret>
 - [x] M4 MQTT 接入与时序数据
 - [x] M5 指令下发与影子同步
 - [x] M6 告警规则与告警台账
-- [ ] M7 监控大盘与开放 API
+- [x] M7 监控大盘、系统配置与开放 API
+
+## 开放 API
+
+控制台与外部系统共用同一套 REST API（`/api/*`），鉴权使用 JWT：
+
+```bash
+# 1. 登录获取 Token
+curl -X POST http://localhost:3000/api/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"Admin@123456"}'
+
+# 2. 携带 Token 调用业务接口
+curl http://localhost:3000/api/devices -H "authorization: Bearer <token>"
+```
+
+- OpenAPI JSON：`/api/openapi.json`，交互文档：`/api/docs`（Scalar，含全部 38 个接口与模型）。
+- 统一响应 `{ code, message, data }`，分页 `{ list, total, page, pageSize, totalPages }`。
+- 外部系统可创建独立账号与角色（仅授予所需权限点），通过同一登录接口换取 Token。
+- 设备侧接入不走 REST，而是 MQTT 一机一密 + HTTP 认证回调（见 `scripts/emqx/emqx.conf`）。
 
 ## License
 

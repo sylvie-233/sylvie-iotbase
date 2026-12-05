@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import {
-  Activity,
   BellRing,
   BookOpen,
   Boxes,
@@ -8,6 +7,7 @@ import {
   Gauge,
   LineChart,
   ScrollText,
+  Settings2,
   ShieldCheck,
   SlidersHorizontal,
   Users,
@@ -31,7 +31,6 @@ export const navGroups: NavGroup[] = [
     title: '总览',
     items: [
       { label: '平台概览', to: '/', icon: <Gauge size={16} strokeWidth={1.8} /> },
-      { label: '监控大盘', icon: <Activity size={16} strokeWidth={1.8} />, disabled: true },
     ],
   },
   {
@@ -55,6 +54,7 @@ export const navGroups: NavGroup[] = [
       { label: '用户管理', to: '/system/users', icon: <Users size={16} strokeWidth={1.8} /> },
       { label: '角色权限', to: '/system/roles', icon: <ShieldCheck size={16} strokeWidth={1.8} /> },
       { label: '审计日志', to: '/system/audit', icon: <ScrollText size={16} strokeWidth={1.8} /> },
+      { label: '系统配置', to: '/system/settings', icon: <Settings2 size={16} strokeWidth={1.8} /> },
     ],
   },
   {
@@ -74,4 +74,5 @@ export const pageTitles: Record<string, string> = {
   '/system/users': '用户管理',
   '/system/roles': '角色权限',
   '/system/audit': '审计日志',
+  '/system/settings': '系统配置',
 };

@@ -60,6 +60,23 @@ const createRuleRoute = createRoute({
   },
 });
 
+const ruleDetailRoute = createRoute({
+  method: 'get',
+  path: '/api/alarm-rules/{id}',
+  tags: ['告警'],
+  summary: '告警规则详情',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  request: { params: alarmIdParamSchema },
+  responses: {
+    200: {
+      description: '规则详情',
+      content: { 'application/json': { schema: apiResponseSchema(alarmRuleSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
 const updateRuleRoute = createRoute({
   method: 'put',
   path: '/api/alarm-rules/{id}',
@@ -270,6 +287,12 @@ export function registerAlarmRoutes(app: App): void {
     const input = c.req.valid('json');
     const rule = await alarmService.createRule(input, operator.id);
     return c.json(okBody(rule, '规则已创建'), 200);
+  });
+
+  app.openapi(ruleDetailRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const rule = await alarmService.getRule(Number(id));
+    return c.json(okBody(rule), 200);
   });
 
   app.openapi(updateRuleRoute, async (c) => {

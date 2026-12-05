@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   Users,
   Webhook,
+  Workflow,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -92,6 +93,12 @@ export const navGroups: NavGroup[] = [
         icon: <Webhook size={16} strokeWidth={1.8} />,
         permission: 'alarm:manage',
       },
+      {
+        label: '规则编排',
+        to: '/alarms/designer',
+        icon: <Workflow size={16} strokeWidth={1.8} />,
+        permission: 'alarm:manage',
+      },
     ],
   },
   {
@@ -138,6 +145,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/device-groups')) return 'device:view';
   if (pathname.startsWith('/devices')) return 'device:view';
   if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
+  if (pathname.startsWith('/alarms/designer')) return 'alarm:manage';
   if (pathname.startsWith('/alarms')) return 'alarm:view';
   if (pathname.startsWith('/system/users')) return 'user:view';
   if (pathname.startsWith('/system/roles')) return 'role:manage';
@@ -154,6 +162,7 @@ export const pageTitles: Record<string, string> = {
   '/alarms': '告警中心',
   '/alarms/rules': '告警规则',
   '/alarms/channels': '通知渠道',
+  '/alarms/designer': '规则编排',
   '/system/users': '用户管理',
   '/system/roles': '角色权限',
   '/system/audit': '审计日志',

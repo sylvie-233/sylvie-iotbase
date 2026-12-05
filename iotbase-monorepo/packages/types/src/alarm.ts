@@ -59,6 +59,7 @@ export interface AlarmRuleItem {
   forSeconds: number;
   hitCount: number;
   lastTriggeredAt: string | null;
+  graph: RuleGraph | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -82,6 +83,25 @@ export interface AlarmRuleInput {
   scopeTags?: string[];
   scopeGroupId?: number | null;
   forSeconds?: number;
+  graph?: RuleGraph | null;
+}
+
+/** 可视化编排布局（执行仍使用 conditions / actions，graph 仅保存节点位置与连线） */
+export interface RuleGraphNode {
+  id: string;
+  type: 'trigger' | 'condition' | 'action';
+  position: { x: number; y: number };
+}
+
+export interface RuleGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface RuleGraph {
+  nodes: RuleGraphNode[];
+  edges: RuleGraphEdge[];
 }
 
 /** 规则执行记录（命中后） */

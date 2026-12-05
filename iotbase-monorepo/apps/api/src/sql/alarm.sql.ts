@@ -23,6 +23,7 @@ export interface AlarmRuleRow {
   for_seconds: number;
   hit_count: number;
   last_triggered_at: string | null;
+  graph: unknown;
   created_by: number | null;
   created_at: string;
   updated_at: string;
@@ -142,14 +143,15 @@ export const sqlInsertAlarmRule = (input: {
   scopeTags: string | null;
   scopeGroupId: number | null;
   forSeconds: number;
+  graph: string | null;
   createdBy: number | null;
   at: string;
 }): SqlFragment => ({
   sql: `INSERT INTO iot_alarm_rule
         (name, rule_type, level, enabled, product_id, device_pk, identifier, operator, threshold,
          event_level_filter, silence_minutes, description, conditions, condition_logic, actions,
-         scope_tags, scope_group_id, for_seconds, created_by, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         scope_tags, scope_group_id, for_seconds, graph, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   params: [
     input.name,
     input.ruleType,
@@ -169,6 +171,7 @@ export const sqlInsertAlarmRule = (input: {
     input.scopeTags,
     input.scopeGroupId,
     input.forSeconds,
+    input.graph,
     input.createdBy,
     input.at,
     input.at,
@@ -195,6 +198,7 @@ export const sqlUpdateAlarmRule = (
     scopeTags: string | null;
     scopeGroupId: number | null;
     forSeconds: number;
+    graph: string | null;
   },
   at: string,
 ): SqlFragment => ({
@@ -202,7 +206,7 @@ export const sqlUpdateAlarmRule = (
           name = ?, level = ?, enabled = ?, product_id = ?, device_pk = ?, identifier = ?,
           operator = ?, threshold = ?, event_level_filter = ?, silence_minutes = ?, description = ?,
           conditions = ?, condition_logic = ?, actions = ?, scope_tags = ?, scope_group_id = ?,
-          for_seconds = ?, updated_at = ?
+          for_seconds = ?, graph = ?, updated_at = ?
         WHERE id = ?`,
   params: [
     input.name,
@@ -222,6 +226,7 @@ export const sqlUpdateAlarmRule = (
     input.scopeTags,
     input.scopeGroupId,
     input.forSeconds,
+    input.graph,
     at,
     id,
   ],

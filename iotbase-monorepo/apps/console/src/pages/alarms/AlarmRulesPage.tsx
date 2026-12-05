@@ -842,6 +842,11 @@ export function AlarmRulesPage() {
             返回台账
           </Link>
           {canManage && (
+            <Link to="/alarms/designer" className="btn btn-ghost">
+              可视化编排
+            </Link>
+          )}
+          {canManage && (
             <button
               className="btn btn-primary"
               onClick={() => {
@@ -996,6 +1001,12 @@ export function AlarmRulesPage() {
                       </button>
                       {canManage && (
                         <>
+                          <Link
+                            to={`/alarms/designer?ruleId=${rule.id}`}
+                            className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
+                          >
+                            编排
+                          </Link>
                           <button
                             className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
                             onClick={() => {

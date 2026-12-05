@@ -9,6 +9,7 @@ import type {
   RuleCondition,
   RuleConditionLogic,
   RuleExecutionItem,
+  RuleGraph,
   RuleTestResult,
   ThingModel,
 } from '@iotbase/types';
@@ -128,6 +129,7 @@ function toRule(row: AlarmRuleRow): AlarmRuleItem {
     forSeconds: Number(row.for_seconds) || 0,
     hitCount: Number(row.hit_count) || 0,
     lastTriggeredAt: row.last_triggered_at,
+    graph: parseJson<RuleGraph | null>(row.graph, null),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -335,6 +337,13 @@ function sanitizeTags(raw: string[] | undefined): string[] {
   return [...new Set((raw ?? []).map((tag) => tag.trim()).filter(Boolean))].slice(0, 20);
 }
 
+function normalizeGraph(graph: RuleGraph | null | undefined): string | null {
+  if (graph === null || graph === undefined) return null;
+  const serialized = JSON.stringify(graph);
+  if (serialized.length > 100_000) throw badRequest('可视化布局数据过大');
+  return serialized;
+}
+
 function clampForSeconds(value: number | undefined, fallback: number): number {
   const seconds = value === undefined ? fallback : Number(value);
   if (!Number.isFinite(seconds)) return 0;
@@ -397,6 +406,7 @@ class AlarmService {
       scopeTags: scopeTags.length > 0 ? JSON.stringify(scopeTags) : null,
       scopeGroupId,
       forSeconds: input.ruleType === 'threshold' ? clampForSeconds(input.forSeconds, 0) : 0,
+      graph: normalizeGraph(input.graph),
       createdBy: operatorId,
       at,
     });
@@ -456,6 +466,13 @@ class AlarmService {
         scopeTags: scopeTags.length > 0 ? JSON.stringify(scopeTags) : null,
         scopeGroupId,
         forSeconds,
+        graph:
+          input.graph !== undefined
+            ? normalizeGraph(input.graph)
+            : (() => {
+                const existingGraph = parseJson<RuleGraph | null>(existing.graph, null);
+                return existingGraph ? JSON.stringify(existingGraph) : null;
+              })(),
       },
       nowDateTime(),
     );

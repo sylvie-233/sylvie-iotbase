@@ -66,6 +66,24 @@ export const alarmRuleInputSchema = z.object({
   scopeTags: z.array(z.string().min(1).max(32)).max(20).optional(),
   scopeGroupId: z.number().int().positive().nullish(),
   forSeconds: z.number().int().min(0).max(86_400).optional(),
+  graph: z
+    .object({
+      nodes: z.array(
+        z.object({
+          id: z.string().max(64),
+          type: z.enum(['trigger', 'condition', 'action']),
+          position: z.object({ x: z.number(), y: z.number() }),
+        }),
+      ),
+      edges: z.array(
+        z.object({
+          id: z.string().max(64),
+          source: z.string().max(64),
+          target: z.string().max(64),
+        }),
+      ),
+    })
+    .nullish(),
 });
 
 export const ruleExecutionQuerySchema = z.object({

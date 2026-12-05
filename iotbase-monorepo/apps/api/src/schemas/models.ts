@@ -246,6 +246,7 @@ export const alarmRuleSchema = z.object({
   forSeconds: z.number(),
   hitCount: z.number(),
   lastTriggeredAt: z.string().nullable(),
+  graph: z.any().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

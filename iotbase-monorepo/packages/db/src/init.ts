@@ -75,6 +75,9 @@ async function main(): Promise<void> {
     database,
     multipleStatements: true,
     charset: 'utf8mb4_unicode_ci',
+    // MySQL 8 默认 caching_sha2_password：本地/内网开发允许获取 RSA 公钥；
+    // 生产环境建议启用 TLS（ssl）或改用已知 serverPublicKey。
+    allowPublicKeyRetrieval: true,
   });
   try {
     for (const file of files) {

@@ -33,6 +33,9 @@ export class Db {
       dateStrings: true,
       decimalNumbers: true,
       jsonStrings: true,
+      // MySQL 8 caching_sha2_password：本地/内网开发允许获取 RSA 公钥；
+      // 生产环境建议启用 TLS（ssl）或改用已知 serverPublicKey。
+      allowPublicKeyRetrieval: true,
     });
   }
 

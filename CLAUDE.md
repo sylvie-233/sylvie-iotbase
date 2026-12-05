@@ -74,6 +74,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 日志统一使用 `@iotbase/logger`，不直接用 `console.*`（启动期配置校验除外）。
 - 时间统一北京时间；MySQL 存 `DATETIME`，TDengine 写入 ISO/本地时间字符串。
 - 设备密钥只在创建设备时明文返回一次，落库存哈希；重置密钥同样只返回一次。
+- MySQL 8 默认 `caching_sha2_password`：mysql2 连接（API 连接池与 `db:init`）需 `allowPublicKeyRetrieval: true`（本地/内网开发）；生产环境建议启用 TLS（`ssl`）。
 - 遥测数据只进 TDengine；MySQL 只保留设备最新值 / 影子的轻量快照，避免双写全量历史。
 - 前端登录态存 `localStorage`（`iotbase_token`），请求带 `Authorization: Bearer`。
 - 管理端页面：深色侧边栏 + 浅色内容区，主色氧化青 `#0e7c7b` / 深蓝 `#0b1f33`，风格参考 ThingsBoard / JetLinks。

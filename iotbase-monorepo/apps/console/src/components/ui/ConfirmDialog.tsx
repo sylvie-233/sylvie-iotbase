@@ -30,7 +30,7 @@ export function ConfirmDialog({
       width="max-w-[400px]"
       footer={
         <>
-          <button className="btn btn-ghost" onClick={onClose} disabled={loading}>
+          <button className="btn btn-ghost" onClick={onClose} disabled={loading} data-autofocus>
             取消
           </button>
           <button

@@ -54,6 +54,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - TDengine REST：<http://localhost:6041>（root / taosdata）
 - API 文档：<http://localhost:3000/api/docs>
 - 设备模拟器：<http://localhost:3002>
+- 后台巡检参数：`JOBS_ENABLED` / `DEVICE_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_TIMEOUT_SEC`（见 `apps/api/.env.example`）
 
 ## 实现约定
 
@@ -91,6 +92,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 设备 `iot_device`：`device_id`（16 位十六进制，全局唯一，MQTT clientId）与 `secret_hash`（sha256）；密钥只在注册 / 重置时返回一次明文，前端用凭证弹窗展示并要求保存。
 - 状态机：`inactive`（未激活）→ `online` / `offline`（由 MQTT 上下线事件维护）；`disabled` 由管理端设置，停用设备认证直接拒绝。
 - 在线设备不允许「重置为未激活」或删除；删除时同时删除影子。
+- 离线巡检：`jobs/background.ts` 每 `DEVICE_SWEEP_INTERVAL_MS`（默认 60s）扫描 `status=online` 且 `last_seen_at` 超过系统配置 `device.offline_threshold_minutes`（默认 5）的设备，标记离线并 emit `DEVICE_OFFLINE`（触发离线告警）；`JOBS_ENABLED=false` 可关闭全部后台巡检。
 - 设备影子 `iot_device_shadow`：`desired` / `reported` 两个 JSON + `version`；期望值与上报值都用 `JSON_MERGE_PATCH` 合并并递增版本。
 - 产品列表的 `deviceCount` 来自 `iot_device` 子查询，新增设备后需 `mutate` 产品数据。
 - 批量注册最多 50 台，命名规则 `前缀-01`；返回的凭证数组可复制为 CSV。
@@ -113,6 +115,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 设备上线（MQTT 连接事件或首次上行）时自动同步影子期望值：`desired` 非空则下发 property/set，日志 `created_by` 为空。
 - 属性设置应答成功且 data 为对象时，合并进影子 `reported`。
 - 控制台设备详情「指令调试」面板按物模型输入参数动态生成表单，记录每 3 秒刷新。
+- 超时兜底：后台任务每 `COMMAND_SWEEP_INTERVAL_MS`（默认 60s）把创建超过 `COMMAND_SWEEP_TIMEOUT_SEC`（默认 120s）仍为 pending/sent 的指令置为 `timeout`，服务启动时先补偿一次。
 
 ## 告警
 
@@ -122,6 +125,8 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 生命周期：`active → acknowledged → cleared`（支持人工确认/清除与条件恢复自动清除，`auto_cleared` 标记）。
 - 规则列表缓存 `alarm:rules:{productId}`（30s），规则 CRUD 后必须 `delByPrefix('alarm:rules:')` 失效。
 - 控制台：`/alarms` 台账（统计、过滤、确认/清除、详情 JSON），`/alarms/rules` 规则管理（三类规则表单、作用域与条件）。
+- Webhook：`sys_config.alarm.webhook_url` 非空时，新告警写入后 POST `{ event: 'alarm.raised', occurredAt, alarm: { id, ruleName, level, content, value, detail, device } }`，5 秒超时、失败仅记日志；收敛更新不重复推送。
+- 导出：`GET /api/alarms/export` 按筛选返回 CSV（BOM、最多 5000 条），控制台告警中心提供下载按钮；CSV 统一走 `utils/csv.ts` 转义。
 
 ## 监控大盘与系统配置
 
@@ -138,6 +143,15 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 引擎 `src/lib/engine.ts`：每台设备一个 mqtt client，断线自动重连；周期上报 `property/post`，处理 `property/set` 与 `service/{id}/call` 并发布对应 reply（code 0/200）；本地操作经 `setLocal` 防抖补报；日志与计数写回 store（每设备最多 80 条）。
 - 状态与凭证仅存本机 `localStorage`（`iotbase_emulator_v1`），秘密值不要依赖它做生产安全；移除本机模拟不会删除平台设备。
 - 视觉规范：暗色「工作室」主题（`#060a10` 底 + 琥珀 `#f2b455` / 青 `#5fd0c3` / 冰蓝 `#63b3ff` / 紫 `#a48cff`），CSS/SVG 设备艺术（灯泡发光、风扇随档位变速、空调气流、传感器双环仪表），卡片弹簧入场与指令闪烁动效。
+
+## 控制台交互约定
+
+- 全局快捷键：`Ctrl/⌘ + K` 打开命令面板（`CommandPalette`：页面跳转、API 文档、模拟器入口），`Ctrl/⌘ + B` 折叠侧栏；折叠状态存 `localStorage: iotbase_sidebar_collapsed`。
+- 窄屏（<lg）侧栏为抽屉：顶栏汉堡打开、遮罩/Esc 关闭、路由变化自动关闭；侧栏折叠仅作用于 `lg` 及以上。
+- 列表深链：`/devices?status=online`、`/alarms?status=active&level=...` 初始化筛选；大盘 KPI 已接入。
+- `Modal` 统一焦点管理：打开时聚焦首个输入或 `[data-autofocus]`，Tab 循环、Esc 关闭、关闭后恢复焦点；危险确认弹窗默认聚焦「取消」。
+- 401 由 `lib/api.ts` 清除 Token 并派发 `iotbase:unauthorized`，`AuthProvider` 统一登出，`ProtectedRoute` 跳转登录并记录来源路径。
+- 根节点挂 `ErrorBoundary`；Toast 容器 `role=status aria-live=polite`；文档标题随路由更新为「页面 · IoTBase 控制台」。
 
 ## Git 工作流
 

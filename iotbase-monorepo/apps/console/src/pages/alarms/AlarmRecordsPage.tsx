@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
-import { BellRing, Search } from 'lucide-react';
+import { BellRing, Download, Search } from 'lucide-react';
 import type { AlarmLevel, AlarmRecordItem, AlarmStats, Paginated } from '@iotbase/types';
-import { apiRequest, ApiError, fetcher } from '@/lib/api';
+import { apiRequest, ApiError, downloadFile, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
@@ -30,12 +30,14 @@ const statusMeta: Record<
 
 export function AlarmRecordsPage() {
   const canManage = usePermission()('alarm:manage');
+  const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('');
-  const [level, setLevel] = useState('');
+  const [status, setStatus] = useState(searchParams.get('status') ?? '');
+  const [level, setLevel] = useState(searchParams.get('level') ?? '');
   const [searchInput, setSearchInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [actionTarget, setActionTarget] = useState<{
     record: AlarmRecordItem;
     action: 'acknowledge' | 'clear';
@@ -81,6 +83,25 @@ export function AlarmRecordsPage() {
     }
   }
 
+  async function handleExport() {
+    setExporting(true);
+    try {
+      await downloadFile('/alarms/export', {
+        query: {
+          status: status || undefined,
+          level: level || undefined,
+          keyword: keyword || undefined,
+        },
+        fallbackName: 'alarms.csv',
+      });
+      toast('CSV 已开始下载');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '导出失败', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-end justify-between">
@@ -90,9 +111,15 @@ export function AlarmRecordsPage() {
             阈值、事件与离线告警统一收敛台账，支持确认与清除。
           </p>
         </div>
-        <Link to="/alarms/rules" className="btn btn-ghost">
-          管理告警规则
-        </Link>
+        <div className="flex items-center gap-2">
+          <button className="btn btn-ghost" onClick={handleExport} disabled={exporting}>
+            <Download size={14} />
+            {exporting ? '导出中…' : '导出 CSV'}
+          </button>
+          <Link to="/alarms/rules" className="btn btn-ghost">
+            管理告警规则
+          </Link>
+        </div>
       </div>
 
       <section className="panel">

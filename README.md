@@ -76,6 +76,15 @@ API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localho
 
 设置里可调整 MQTT WebSocket 地址（默认 `ws://localhost:8083/mqtt`）与上报间隔；设备凭证仅保存在本机浏览器。
 
+## 运维与交互增强
+
+- **设备离线巡检**：在线设备心跳超过 `device.offline_threshold_minutes`（默认 5 分钟，可在系统配置调整）会被后台自动标记离线，并照常触发离线告警规则。
+- **指令超时兜底**：超过 120 秒仍未应答的指令由后台补偿为 `timeout`，服务重启后也会自动补偿历史遗留指令。
+- **告警 Webhook**：在「系统配置」里填写 `alarm.webhook_url`（http/https），新告警产生时会 POST JSON 到该地址，可直接接钉钉/飞书/自建机器人网关。
+- **告警导出**：告警中心支持按当前筛选条件导出 CSV（带 BOM，Excel 直接打开，最多 5000 条）。
+- **控制台快捷键**：`Ctrl / ⌘ + K` 打开快速导航（页面跳转、模拟器入口），`Ctrl / ⌘ + B` 收起/展开侧栏；窄屏时侧栏自动变为抽屉。
+- **深链与可达性**：大盘指标可点击跳转（如 `/devices?status=online`）；弹窗自动聚焦、Tab 焦点循环、Esc 关闭；全局错误兜底页面。
+
 ## 设备联调
 
 在控制台「设备管理」注册设备后，可在本地用模拟器验证 MQTT 接入与时序链路（需先 `pwsh ./manage.ps1 up` 启动 EMQX）：

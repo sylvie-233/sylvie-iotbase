@@ -110,6 +110,7 @@ export function LoginPage() {
                 onChange={(event) => setUsername(event.target.value)}
                 autoComplete="username"
                 placeholder="admin"
+                autoFocus
                 required
               />
             </div>

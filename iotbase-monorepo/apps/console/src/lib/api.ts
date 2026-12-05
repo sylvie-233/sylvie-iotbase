@@ -66,10 +66,46 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!response.ok || envelope.code !== 200) {
-    if (response.status === 401) setToken(null);
+    if (response.status === 401 && !path.includes('/auth/login')) {
+      setToken(null);
+      window.dispatchEvent(new Event('iotbase:unauthorized'));
+    }
     throw new ApiError(envelope.message || '请求失败', envelope.code, response.status);
   }
   return envelope.data;
+}
+
+/** 带鉴权下载文件（如 CSV 导出） */
+export async function downloadFile(
+  path: string,
+  options: { query?: RequestOptions['query']; fallbackName?: string } = {},
+): Promise<void> {
+  const token = getToken();
+  const response = await fetch(buildUrl(path, options.query), {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    let message = `导出失败（HTTP ${response.status}）`;
+    try {
+      const envelope = (await response.json()) as ApiEnvelope<unknown>;
+      if (envelope.message) message = envelope.message;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(message, -1, response.status);
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const match = /filename="?([^";]+)"?/.exec(disposition);
+  const filename = match?.[1] ?? options.fallbackName ?? 'export.csv';
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }
 
 export const fetcher = <T>(path: string): Promise<T> => apiRequest<T>(path);

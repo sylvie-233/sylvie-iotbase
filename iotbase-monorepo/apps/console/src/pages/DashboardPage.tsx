@@ -1,6 +1,15 @@
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
-import { ArrowUpRight, BellRing, BookOpen, Boxes, Cpu, Radio } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BellRing,
+  BookOpen,
+  Boxes,
+  Cpu,
+  MonitorSmartphone,
+  Radio,
+} from 'lucide-react';
 import type { AlarmLevel, DashboardOverview } from '@iotbase/types';
 import { fetcher } from '@/lib/api';
 import { useHealth } from '@/hooks/useHealth';
@@ -26,15 +35,25 @@ function Kpi({
   value,
   hint,
   accent,
+  href,
 }: {
   label: string;
   value: string;
   hint?: string;
   accent?: 'teal' | 'amber' | 'coral';
+  href?: string;
 }) {
-  return (
-    <div className="px-5 py-4">
-      <div className="text-[12px] text-slate-600">{label}</div>
+  const body = (
+    <>
+      <div className="flex items-center gap-1 text-[12px] text-slate-600">
+        <span>{label}</span>
+        {href && (
+          <ArrowUpRight
+            size={11}
+            className="text-slate-400 opacity-0 transition-opacity group-hover:opacity-100"
+          />
+        )}
+      </div>
       <div
         className={`data-num mt-2 text-[26px] leading-none font-medium ${
           accent === 'coral'
@@ -47,8 +66,17 @@ function Kpi({
         {value}
       </div>
       {hint && <div className="mt-2 text-[11px] text-slate-400">{hint}</div>}
-    </div>
+    </>
   );
+
+  if (href) {
+    return (
+      <Link to={href} className="group block px-5 py-4 transition-colors hover:bg-mist-50">
+        {body}
+      </Link>
+    );
+  }
+  return <div className="px-5 py-4">{body}</div>;
 }
 
 export function DashboardPage() {
@@ -91,6 +119,7 @@ export function DashboardPage() {
             value={isLoading ? '—' : String(overview?.devices.online ?? 0)}
             hint={`共 ${overview?.devices.total ?? 0} 台设备`}
             accent="teal"
+            href="/devices?status=online"
           />
           <Kpi
             label="今日消息"
@@ -104,6 +133,7 @@ export function DashboardPage() {
               overview?.alarms.byLevel.major ?? 0
             }`}
             accent={activeAlarms > 0 ? 'coral' : undefined}
+            href="/alarms?status=active"
           />
           <Kpi
             label="消息速率"
@@ -112,6 +142,89 @@ export function DashboardPage() {
           />
         </div>
       </section>
+
+      {overview && overview.devices.total === 0 && (
+        <section className="panel overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist-200 px-5 py-4">
+            <div>
+              <h2 className="text-[14px] font-semibold text-ink-900">从零接入第一台设备</h2>
+              <p className="mt-1 text-[12px] text-slate-600">
+                三步跑通「物模型 → 设备 → 上报与指令」闭环；没有硬件也可以直接用设备模拟器体验。
+              </p>
+            </div>
+            <a
+              className="btn btn-ghost h-8"
+              href="http://localhost:3002"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <MonitorSmartphone size={14} />
+              打开设备模拟器
+              <ArrowUpRight size={12} className="text-slate-400" />
+            </a>
+          </div>
+          <div className="grid gap-px bg-mist-100 md:grid-cols-3">
+            {[
+              {
+                index: '01',
+                title: '创建产品与物模型',
+                desc: '定义属性、服务与事件',
+                href: '/products',
+                icon: <Boxes size={15} className="text-teal-700" />,
+              },
+              {
+                index: '02',
+                title: '注册设备领取凭证',
+                desc: '一机一密，MQTT 接入',
+                href: '/devices',
+                icon: <Cpu size={15} className="text-teal-700" />,
+              },
+            ].map((step) => (
+              <Link
+                key={step.index}
+                to={step.href}
+                className="group flex items-start gap-3 bg-white px-5 py-4 transition-colors hover:bg-mist-50"
+              >
+                <span className="data-num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-mist-200 text-[10px] text-slate-500">
+                  {step.index}
+                </span>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink-900">
+                    {step.title}
+                    <ArrowRight
+                      size={12}
+                      className="text-teal-700 opacity-0 transition-opacity group-hover:opacity-100"
+                    />
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">{step.desc}</span>
+                </span>
+              </Link>
+            ))}
+            <a
+              href="http://localhost:3002"
+              target="_blank"
+              rel="noreferrer"
+              className="group flex items-start gap-3 bg-white px-5 py-4 transition-colors hover:bg-mist-50"
+            >
+              <span className="data-num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-mist-200 text-[10px] text-slate-500">
+                03
+              </span>
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink-900">
+                  用模拟器立即体验
+                  <ArrowUpRight
+                    size={12}
+                    className="text-teal-700 opacity-0 transition-opacity group-hover:opacity-100"
+                  />
+                </span>
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  虚拟电灯 / 风扇 / 空调，无需真实硬件
+                </span>
+              </span>
+            </a>
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <section className="panel lg:col-span-2">

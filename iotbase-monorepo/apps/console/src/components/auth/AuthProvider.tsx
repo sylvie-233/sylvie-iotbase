@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore, type AuthUser } from '@/stores/auth';
 import { apiRequest } from '@/lib/api';
 import { BrandMark } from '@/components/layout/BrandMark';
@@ -22,6 +22,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setUser = useAuthStore((state) => state.setUser);
   const logout = useAuthStore((state) => state.logout);
   const [checking, setChecking] = useState(Boolean(token && !user));
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      logout();
+    };
+    window.addEventListener('iotbase:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('iotbase:unauthorized', onUnauthorized);
+  }, [logout]);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,10 +64,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const token = useAuthStore((state) => state.token);
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
-    if (!token) navigate('/login', { replace: true });
-  }, [token, navigate]);
+    if (!token) {
+      navigate('/login', { replace: true, state: { from: location.pathname } });
+    }
+  }, [token, navigate, location.pathname]);
 
   if (!token) return null;
   return <>{children}</>;

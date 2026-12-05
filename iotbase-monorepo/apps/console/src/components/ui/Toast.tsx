@@ -46,7 +46,11 @@ export function ToastViewport() {
   if (toasts.length === 0) return null;
 
   return createPortal(
-    <div className="pointer-events-none fixed bottom-5 right-5 z-[80] flex w-[320px] flex-col gap-2">
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-5 right-5 z-[80] flex w-[320px] flex-col gap-2"
+    >
       {toasts.map((item) => (
         <div
           key={item.id}

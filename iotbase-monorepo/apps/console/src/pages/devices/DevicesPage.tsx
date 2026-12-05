@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { Cpu, ExternalLink, Plus, Search, Upload } from 'lucide-react';
 import type {
@@ -141,12 +141,13 @@ export function DevicesPage() {
   const canCreate = usePermission()('device:create');
   const canUpdate = usePermission()('device:update');
   const canDelete = usePermission()('device:delete');
+  const [searchParams] = useSearchParams();
 
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [productId, setProductId] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(searchParams.get('status') ?? '');
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (keyword) query.set('keyword', keyword);

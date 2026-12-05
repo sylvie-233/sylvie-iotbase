@@ -11,6 +11,8 @@ import { ProductDetailPage } from './pages/products/ProductDetailPage';
 import { ProductsPage } from './pages/products/ProductsPage';
 import { DeviceDetailPage } from './pages/devices/DeviceDetailPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
+import { AlarmRecordsPage } from './pages/alarms/AlarmRecordsPage';
+import { AlarmRulesPage } from './pages/alarms/AlarmRulesPage';
 
 export default function App() {
   return (
@@ -29,6 +31,8 @@ export default function App() {
           <Route path="products/:id" element={<ProductDetailPage />} />
           <Route path="devices" element={<DevicesPage />} />
           <Route path="devices/:id" element={<DeviceDetailPage />} />
+          <Route path="alarms" element={<AlarmRecordsPage />} />
+          <Route path="alarms/rules" element={<AlarmRulesPage />} />
           <Route path="system/users" element={<UsersPage />} />
           <Route path="system/roles" element={<RolesPage />} />
           <Route path="system/audit" element={<AuditLogsPage />} />

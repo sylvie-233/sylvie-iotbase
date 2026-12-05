@@ -12,6 +12,8 @@ export const PlatformEvents = {
   DEVICE_OFFLINE: 'device.offline',
   SERVICE_REPLY: 'service.reply',
   SET_REPLY: 'property.set_reply',
+  ALARM_RAISED: 'alarm.raised',
+  ALARM_CLEARED: 'alarm.cleared',
 } as const;
 
 export interface PropertyReportedPayload {

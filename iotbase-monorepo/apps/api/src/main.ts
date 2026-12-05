@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLoggerMiddleware } from './middleware/request-logger.js';
 import { startMqttIngest, stopMqttIngest } from './mqtt/ingest.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
+import { registerAlarmRoutes } from './routes/alarm.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerCommandRoutes } from './routes/command.routes.js';
 import { registerDeviceRoutes } from './routes/device.routes.js';
@@ -39,6 +40,7 @@ async function main(): Promise<void> {
   registerDeviceRoutes(app);
   registerCommandRoutes(app);
   registerTelemetryRoutes(app);
+  registerAlarmRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);

@@ -111,6 +111,15 @@ pnpm dev                      # api:3000 · console:3001
 - 属性设置应答成功且 data 为对象时，合并进影子 `reported`。
 - 控制台设备详情「指令调试」面板按物模型输入参数动态生成表单，记录每 3 秒刷新。
 
+## 告警
+
+- 规则 `iot_alarm_rule`：`threshold`（属性比较）/ `event`（物模型事件）/ `offline`（设备离线）；作用域支持产品级（可再限定设备），阈值/事件规则必须指定产品，离线规则至少指定产品或设备。
+- 规则引擎订阅内部事件：属性上报评估阈值规则（未命中则自动清除同规则同设备的未清除告警）、事件上报按事件标识与级别过滤触发、设备离线触发离线规则、设备上线自动清除离线告警。
+- 收敛：同一规则 + 同一设备存在 `active/acknowledged` 告警时只累加 `event_count` 与 `last_at`，不重复建单；告警级别 `critical/major/minor/info`。
+- 生命周期：`active → acknowledged → cleared`（支持人工确认/清除与条件恢复自动清除，`auto_cleared` 标记）。
+- 规则列表缓存 `alarm:rules:{productId}`（30s），规则 CRUD 后必须 `delByPrefix('alarm:rules:')` 失效。
+- 控制台：`/alarms` 台账（统计、过滤、确认/清除、详情 JSON），`/alarms/rules` 规则管理（三类规则表单、作用域与条件）。
+
 ## Git 工作流
 
 直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

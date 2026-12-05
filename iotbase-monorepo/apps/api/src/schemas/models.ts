@@ -190,6 +190,62 @@ export const commandLogSchema = z.object({
   createdAt: z.string(),
 });
 
+export const alarmRuleSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  ruleType: z.enum(['threshold', 'event', 'offline']),
+  level: z.enum(['critical', 'major', 'minor', 'info']),
+  enabled: z.boolean(),
+  productId: z.number().nullable(),
+  productName: z.string().nullable(),
+  devicePk: z.number().nullable(),
+  deviceName: z.string().nullable(),
+  identifier: z.string().nullable(),
+  operator: z.enum(['>', '>=', '<', '<=', '=', '!=']).nullable(),
+  threshold: z.number().nullable(),
+  eventLevelFilter: z.string().nullable(),
+  silenceMinutes: z.number(),
+  description: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const alarmRecordSchema = z.object({
+  id: z.number(),
+  ruleId: z.number(),
+  ruleName: z.string(),
+  ruleType: z.enum(['threshold', 'event', 'offline']),
+  devicePk: z.number(),
+  deviceId: z.string(),
+  deviceName: z.string(),
+  productKey: z.string(),
+  level: z.enum(['critical', 'major', 'minor', 'info']),
+  status: z.enum(['active', 'acknowledged', 'cleared']),
+  content: z.string(),
+  value: z.number().nullable(),
+  detail: z.any(),
+  firstAt: z.string(),
+  lastAt: z.string(),
+  count: z.number(),
+  acknowledgedAt: z.string().nullable(),
+  clearedAt: z.string().nullable(),
+  autoCleared: z.boolean(),
+  createdAt: z.string(),
+});
+
+export const alarmStatsSchema = z.object({
+  active: z.number(),
+  acknowledged: z.number(),
+  cleared: z.number(),
+  total: z.number(),
+  byLevel: z.object({
+    critical: z.number(),
+    major: z.number(),
+    minor: z.number(),
+    info: z.number(),
+  }),
+});
+
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(
     z.object({

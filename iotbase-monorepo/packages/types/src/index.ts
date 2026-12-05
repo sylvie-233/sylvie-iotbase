@@ -6,3 +6,4 @@ export * from './product.js';
 export * from './device.js';
 export * from './telemetry.js';
 export * from './command.js';
+export * from './alarm.js';

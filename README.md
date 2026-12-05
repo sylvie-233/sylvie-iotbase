@@ -84,7 +84,7 @@ node scripts/simulate-device.mjs <productKey> <deviceId> <deviceSecret>
 - [x] M3 设备管理与设备影子
 - [x] M4 MQTT 接入与时序数据
 - [x] M5 指令下发与影子同步
-- [ ] M6 告警规则与告警台账
+- [x] M6 告警规则与告警台账
 - [ ] M7 监控大盘与开放 API
 
 ## License

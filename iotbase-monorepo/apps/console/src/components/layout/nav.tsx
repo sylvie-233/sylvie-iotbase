@@ -9,6 +9,7 @@ import {
   LineChart,
   ScrollText,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
 } from 'lucide-react';
 
@@ -44,7 +45,8 @@ export const navGroups: NavGroup[] = [
     title: '数据与运维',
     items: [
       { label: '时序数据', icon: <LineChart size={16} strokeWidth={1.8} />, disabled: true },
-      { label: '告警中心', icon: <BellRing size={16} strokeWidth={1.8} />, disabled: true },
+      { label: '告警中心', to: '/alarms', icon: <BellRing size={16} strokeWidth={1.8} /> },
+      { label: '告警规则', to: '/alarms/rules', icon: <SlidersHorizontal size={16} strokeWidth={1.8} /> },
     ],
   },
   {
@@ -67,6 +69,8 @@ export const pageTitles: Record<string, string> = {
   '/': '平台概览',
   '/products': '产品与物模型',
   '/devices': '设备管理',
+  '/alarms': '告警中心',
+  '/alarms/rules': '告警规则',
   '/system/users': '用户管理',
   '/system/roles': '角色权限',
   '/system/audit': '审计日志',

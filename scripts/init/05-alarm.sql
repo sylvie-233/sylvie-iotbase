@@ -1,0 +1,55 @@
+-- M6 告警规则与告警台账
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS iot_alarm_rule (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  rule_type VARCHAR(16) NOT NULL COMMENT 'threshold / event / offline',
+  level VARCHAR(16) NOT NULL DEFAULT 'minor' COMMENT 'critical / major / minor / info',
+  enabled TINYINT NOT NULL DEFAULT 1,
+  product_id BIGINT UNSIGNED DEFAULT NULL,
+  device_pk BIGINT UNSIGNED DEFAULT NULL,
+  identifier VARCHAR(64) DEFAULT NULL COMMENT '属性或事件标识符',
+  operator VARCHAR(8) DEFAULT NULL,
+  threshold DOUBLE DEFAULT NULL,
+  event_level_filter VARCHAR(16) DEFAULT NULL,
+  silence_minutes INT NOT NULL DEFAULT 5,
+  description VARCHAR(255) DEFAULT NULL,
+  created_by BIGINT UNSIGNED DEFAULT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_rule_scope (rule_type, product_id, enabled),
+  KEY idx_device_pk (device_pk)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '告警规则';
+
+CREATE TABLE IF NOT EXISTS iot_alarm_record (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  rule_id BIGINT UNSIGNED NOT NULL,
+  rule_name VARCHAR(64) NOT NULL,
+  rule_type VARCHAR(16) NOT NULL,
+  device_pk BIGINT UNSIGNED NOT NULL,
+  device_id VARCHAR(32) NOT NULL,
+  device_name VARCHAR(64) NOT NULL,
+  product_key VARCHAR(32) NOT NULL,
+  level VARCHAR(16) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT 'active / acknowledged / cleared',
+  content VARCHAR(255) NOT NULL,
+  value DOUBLE DEFAULT NULL,
+  detail JSON DEFAULT NULL,
+  first_at DATETIME NOT NULL,
+  last_at DATETIME NOT NULL,
+  event_count INT NOT NULL DEFAULT 1,
+  acknowledged_at DATETIME DEFAULT NULL,
+  acknowledged_by BIGINT UNSIGNED DEFAULT NULL,
+  cleared_at DATETIME DEFAULT NULL,
+  cleared_by BIGINT UNSIGNED DEFAULT NULL,
+  auto_cleared TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_status (status),
+  KEY idx_level (level),
+  KEY idx_device_pk (device_pk),
+  KEY idx_rule_device (rule_id, device_pk, status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '告警台账';

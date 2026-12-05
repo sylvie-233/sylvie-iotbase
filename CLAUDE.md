@@ -179,6 +179,14 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 状态与凭证仅存本机 `localStorage`（`iotbase_emulator_v1`），秘密值不要依赖它做生产安全；移除本机模拟不会删除平台设备。
 - 视觉规范：暗色「工作室」主题（`#060a10` 底 + 琥珀 `#f2b455` / 青 `#5fd0c3` / 冰蓝 `#63b3ff` / 紫 `#a48cff`），CSS/SVG 设备艺术（灯泡发光、风扇随档位变速、空调气流、传感器双环仪表），卡片弹簧入场与指令闪烁动效。
 
+
+## 数字孪生场景（平面图）
+
+- 表：`iot_scene`（名称/描述/背景图 data URL/缩略图/画布宽高）与 `iot_scene_device`（场景 + 设备 + 百分比坐标 x/y + 标签/图标，`(scene_id, device_pk)` 唯一）。
+- 平面图以压缩后的 JPEG Data URL 存 MySQL（`MEDIUMTEXT`），不依赖文件卷；列表接口只返回缩略图，详情返回完整平面图。
+- API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
+- 控制台：`/scenes` 列表与 `/scenes/:id` 平面图（`pages/scenes/*`）；编辑模式支持上传平面图、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
+
 ## 控制台交互约定
 
 - 全局快捷键：`Ctrl/⌘ + K` 打开命令面板（`CommandPalette`：页面跳转、API 文档、模拟器入口），`Ctrl/⌘ + B` 折叠侧栏；折叠状态存 `localStorage: iotbase_sidebar_collapsed`。

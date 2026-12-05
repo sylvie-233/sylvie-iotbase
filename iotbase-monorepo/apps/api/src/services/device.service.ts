@@ -278,3 +278,8 @@ class DeviceService {
 }
 
 export const deviceService = new DeviceService();
+
+/** 供后台任务等场景复用设备行映射 */
+export function toDeviceItem(row: DeviceRow): DeviceItem {
+  return toDevice(row);
+}

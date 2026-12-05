@@ -87,6 +87,14 @@ export const sqlUpdateCommandTimeout = (requestId: string, at: string): SqlFragm
   params: [at, requestId],
 });
 
+/** 后台补偿：将长时间未应答的指令标记为超时（服务重启/定时任务） */
+export const sqlExpireStaleCommands = (cutoff: string, at: string): SqlFragment => ({
+  sql: `UPDATE iot_command_log
+        SET status = 'timeout', error = '设备应答超时（后台补偿）', replied_at = ?
+        WHERE status IN ('pending', 'sent') AND created_at < ?`,
+  params: [at, cutoff],
+});
+
 function commandFilters(devicePk: number, status?: string): { where: string; params: unknown[] } {
   const clauses = ['device_pk = ?'];
   const params: unknown[] = [devicePk];

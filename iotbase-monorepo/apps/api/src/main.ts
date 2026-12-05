@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { cache, db } from './clients.js';
+import { startBackgroundJobs, stopBackgroundJobs } from './jobs/background.js';
 import { auditMiddleware } from './middleware/audit.js';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
@@ -59,8 +60,11 @@ async function main(): Promise<void> {
     await startMqttIngest();
   })();
 
+  startBackgroundJobs();
+
   const shutdown = async (signal: string) => {
     logger.info(`收到 ${signal}，正在关闭服务...`);
+    stopBackgroundJobs();
     server.close();
     await stopMqttIngest();
     await Promise.allSettled([cache.close(), db.close()]);

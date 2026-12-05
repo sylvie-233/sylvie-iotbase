@@ -89,6 +89,12 @@ export const sqlSelectDeviceByDeviceId = (deviceId: string): SqlFragment => ({
   params: [deviceId],
 });
 
+/** 在线但心跳超时的设备（离线巡检） */
+export const sqlSelectStaleOnlineDevices = (cutoff: string): SqlFragment => ({
+  sql: `${DEVICE_SELECT} WHERE d.status = 'online' AND d.last_seen_at IS NOT NULL AND d.last_seen_at < ?`,
+  params: [cutoff],
+});
+
 export const sqlInsertDevice = (
   productId: number,
   deviceId: string,

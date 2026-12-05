@@ -16,5 +16,6 @@ VALUES
   ('mqtt.broker', '"mqtt://localhost:1883"', '接入 Broker 地址（展示用）'),
   ('message.retention_days', '30', '消息日志保留天数（策略说明）'),
   ('device.offline_threshold_minutes', '5', '设备离线判定阈值（分钟）'),
-  ('telemetry.default_range', '"1h"', '遥测默认查询区间')
+  ('telemetry.default_range', '"1h"', '遥测默认查询区间'),
+  ('alarm.webhook_url', '""', '告警 Webhook 通知地址（POST JSON，留空关闭）')
 ON DUPLICATE KEY UPDATE config_key = config_key;

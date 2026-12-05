@@ -31,6 +31,7 @@ import {
   sqlSelectActiveAlarm,
   sqlSelectAlarmRecordById,
   sqlSelectAlarmRecords,
+  sqlSelectAlarmRecordsForExport,
   sqlSelectAlarmRuleById,
   sqlSelectAlarmRules,
   sqlSelectEnabledRulesForProduct,
@@ -41,6 +42,7 @@ import {
 } from '../sql/alarm.sql.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
+import { configService } from './config.service.js';
 import { productService } from './product.service.js';
 
 const log = moduleLogger('alarm');
@@ -311,6 +313,19 @@ class AlarmService {
     return rows.map(toRecord);
   }
 
+  /** 导出用：按筛选条件返回最多 5000 条告警 */
+  async exportRecords(query: AlarmRecordListQuery): Promise<AlarmRecordItem[]> {
+    const filters = {
+      status: query.status,
+      level: query.level,
+      devicePk: query.devicePk,
+      keyword: query.keyword,
+    };
+    const fragment = sqlSelectAlarmRecordsForExport(filters, 5000);
+    const rows = await db.rows<AlarmRecordRow>(fragment.sql, fragment.params);
+    return rows.map(toRecord);
+  }
+
   async acknowledge(id: number, userId: number): Promise<AlarmRecordItem> {
     const record = await this.getRecord(id);
     if (record.status !== 'active') throw conflict('仅未确认的告警可以确认');
@@ -419,6 +434,66 @@ class AlarmService {
       level: rule.level,
     });
     log.info({ rule: rule.name, deviceId: device.deviceId }, '触发告警');
+
+    void this.notifyWebhook({
+      alarmId: result.insertId,
+      rule,
+      device,
+      content: data.content,
+      value: data.value,
+      detail: data.detail,
+      at,
+    });
+  }
+
+  /** 告警产生时按配置推送 Webhook（收敛更新不重复推送） */
+  private async notifyWebhook(input: {
+    alarmId: number;
+    rule: AlarmRuleRow;
+    device: DeviceItem;
+    content: string;
+    value: number | null;
+    detail: unknown;
+    at: string;
+  }): Promise<void> {
+    try {
+      const url = String(await configService.getValue<string>('alarm.webhook_url', '')).trim();
+      if (!url) return;
+      if (!/^https?:\/\//i.test(url)) {
+        log.warn({ url }, '告警 Webhook 地址不是合法的 http(s) URL');
+        return;
+      }
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'alarm.raised',
+          occurredAt: input.at,
+          alarm: {
+            id: input.alarmId,
+            ruleId: input.rule.id,
+            ruleName: input.rule.name,
+            ruleType: input.rule.rule_type,
+            level: input.rule.level,
+            content: input.content,
+            value: input.value,
+            detail: input.detail,
+            device: {
+              id: input.device.id,
+              deviceId: input.device.deviceId,
+              name: input.device.deviceName,
+              productKey: input.device.productKey,
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) {
+        log.warn({ status: response.status }, '告警 Webhook 返回非 2xx');
+      }
+    } catch (error) {
+      log.warn({ err: error }, '告警 Webhook 发送失败');
+    }
   }
 
   private async onPropertyReported(payload: PropertyReportedPayload): Promise<void> {

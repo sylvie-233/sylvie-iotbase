@@ -71,4 +71,13 @@ export const env = {
     /** EMQX 回调鉴权头，与 emqx.conf 中 x-emqx-token 保持一致 */
     callbackToken: process.env.EMQX_CALLBACK_TOKEN ?? 'iotbase-callback',
   },
+
+  jobs: {
+    /** 离线巡检与指令超时补偿 */
+    enabled: envBool('JOBS_ENABLED', true),
+    deviceSweepIntervalMs: envInt('DEVICE_SWEEP_INTERVAL_MS', 60_000),
+    commandSweepIntervalMs: envInt('COMMAND_SWEEP_INTERVAL_MS', 60_000),
+    /** 指令超过该秒数仍未应答则由后台补偿为超时 */
+    commandTimeoutSeconds: envInt('COMMAND_SWEEP_TIMEOUT_SEC', 120),
+  },
 } as const;

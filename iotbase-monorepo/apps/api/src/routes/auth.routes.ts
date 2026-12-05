@@ -83,6 +83,14 @@ export function registerAuthRoutes(app: App): void {
   app.openapi(loginRoute, async (c) => {
     const { username, password } = c.req.valid('json');
     const ip = clientIp(c);
+    const ipLimited = await cache.rateLimit(`auth:login:ip:${ip}`, 60, 300);
+    if (!ipLimited.allowed) {
+      throw new AppError(
+        `登录尝试过于频繁，请 ${ipLimited.resetSeconds} 秒后再试`,
+        429,
+        4290,
+      );
+    }
     const limited = await cache.rateLimit(`auth:login:${ip}:${username}`, 10, 300);
     if (!limited.allowed) {
       throw new AppError(

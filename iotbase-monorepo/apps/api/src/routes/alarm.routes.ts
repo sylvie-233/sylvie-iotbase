@@ -15,6 +15,8 @@ import {
   paginatedSchema,
 } from '../schemas/models.js';
 import { alarmService } from '../services/alarm.service.js';
+import { nowDateTime } from '@iotbase/utils';
+import { toCsv } from '../utils/csv.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
 
 const listRulesRoute = createRoute({
@@ -123,6 +125,40 @@ const statsRoute = createRoute({
   },
 });
 
+const exportRoute = createRoute({
+  method: 'get',
+  path: '/api/alarms/export',
+  tags: ['告警'],
+  summary: '导出告警台账（CSV，最多 5000 条）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  request: { query: alarmRecordQuerySchema },
+  responses: {
+    200: {
+      description: 'CSV 文件',
+      content: { 'text/csv': { schema: z.string() } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const levelLabel: Record<string, string> = {
+  critical: '紧急',
+  major: '重要',
+  minor: '一般',
+  info: '提示',
+};
+const statusLabel: Record<string, string> = {
+  active: '待处理',
+  acknowledged: '已确认',
+  cleared: '已清除',
+};
+const typeLabel: Record<string, string> = {
+  threshold: '阈值',
+  event: '事件',
+  offline: '离线',
+};
+
 const acknowledgeRoute = createRoute({
   method: 'post',
   path: '/api/alarms/{id}/acknowledge',
@@ -193,6 +229,55 @@ export function registerAlarmRoutes(app: App): void {
   app.openapi(statsRoute, async (c) => {
     const stats = await alarmService.stats();
     return c.json(okBody(stats), 200);
+  });
+
+  app.openapi(exportRoute, async (c) => {
+    const query = c.req.valid('query');
+    const records = await alarmService.exportRecords(query);
+    const rows: Array<Array<string | number | null>> = [
+      [
+        '告警ID',
+        '级别',
+        '状态',
+        '规则',
+        '类型',
+        '设备',
+        'DeviceId',
+        '告警内容',
+        '数值',
+        '次数',
+        '首次触发',
+        '最近触发',
+        '确认时间',
+        '清除时间',
+        '自动恢复',
+      ],
+    ];
+    for (const record of records) {
+      rows.push([
+        record.id,
+        levelLabel[record.level] ?? record.level,
+        statusLabel[record.status] ?? record.status,
+        record.ruleName,
+        typeLabel[record.ruleType] ?? record.ruleType,
+        record.deviceName,
+        record.deviceId,
+        record.content,
+        record.value,
+        record.count,
+        record.firstAt,
+        record.lastAt,
+        record.acknowledgedAt,
+        record.clearedAt,
+        record.autoCleared ? '是' : '否',
+      ]);
+    }
+    const csv = toCsv(rows);
+    const filename = `alarms-${nowDateTime().replace(/[: ]/g, '-')}.csv`;
+    return c.body(csv, 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    });
   });
 
   app.openapi(acknowledgeRoute, async (c) => {

@@ -237,6 +237,18 @@ export const sqlSelectAlarmRecords = (
   };
 };
 
+/** 导出场景：不翻页，限制最大行数 */
+export const sqlSelectAlarmRecordsForExport = (
+  filters: { status?: string; level?: string; devicePk?: number; keyword?: string },
+  limit: number,
+): SqlFragment => {
+  const { where, params } = recordFilters(filters);
+  return {
+    sql: `SELECT * FROM iot_alarm_record ${where} ORDER BY id DESC LIMIT ?`,
+    params: [...params, limit],
+  };
+};
+
 export const sqlCountAlarmRecords = (filters: {
   status?: string;
   level?: string;

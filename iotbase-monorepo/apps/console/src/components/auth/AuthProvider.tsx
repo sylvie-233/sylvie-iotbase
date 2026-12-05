@@ -68,9 +68,11 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!token) {
-      navigate('/login', { replace: true, state: { from: location.pathname } });
+      // 保留 query / hash，登录后可以回到带筛选条件的深链
+      const from = `${location.pathname}${location.search}${location.hash}`;
+      navigate('/login', { replace: true, state: { from } });
     }
-  }, [token, navigate, location.pathname]);
+  }, [token, navigate, location.pathname, location.search, location.hash]);
 
   if (!token) return null;
   return <>{children}</>;

@@ -21,6 +21,15 @@ export class MemoryBackend implements CacheBackend {
     return !!entry && (entry.expiresAt === null || entry.expiresAt > Date.now());
   }
 
+  /** 内存后端没有 Redis 的主动过期策略，达到阈值时清扫一次，避免长期运行内存无界增长 */
+  private sweepExpired(): void {
+    if (this.store.size < 1000) return;
+    const now = Date.now();
+    for (const [key, entry] of this.store) {
+      if (entry.expiresAt !== null && entry.expiresAt <= now) this.store.delete(key);
+    }
+  }
+
   async get(key: string): Promise<string | null> {
     const entry = this.store.get(key);
     if (!this.alive(entry)) {
@@ -31,6 +40,7 @@ export class MemoryBackend implements CacheBackend {
   }
 
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+    this.sweepExpired();
     this.store.set(key, {
       value,
       expiresAt: ttlSeconds && ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : null,
@@ -42,6 +52,7 @@ export class MemoryBackend implements CacheBackend {
   }
 
   async incrBy(key: string, delta: number, ttlSeconds?: number): Promise<number> {
+    this.sweepExpired();
     const entry = this.store.get(key);
     const current = this.alive(entry) ? Number(entry.value) || 0 : 0;
     const next = current + delta;

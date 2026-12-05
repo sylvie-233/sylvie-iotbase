@@ -176,7 +176,9 @@ function RuleFormModal({
       threshold: form.ruleType === 'threshold' ? Number(form.threshold) : null,
       eventLevelFilter:
         form.ruleType === 'event' && form.eventLevelFilter ? form.eventLevelFilter : null,
-      silenceMinutes: Number(form.silenceMinutes) || 5,
+      // 0 是合法值（关闭收敛窗口），不能用 || 回退为 5
+      silenceMinutes:
+        form.silenceMinutes === '' ? 5 : Number(form.silenceMinutes),
       description: form.description || null,
     };
 

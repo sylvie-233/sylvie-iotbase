@@ -13,6 +13,7 @@ import {
   sqlInsertUser,
   sqlInsertUserRoles,
   sqlSelectUserById,
+  sqlSelectRolesByIds,
   sqlSelectRolesByUserIds,
   sqlSelectUserByUsername,
   sqlSelectUsers,
@@ -21,7 +22,7 @@ import {
   type RoleBriefRow,
   type UserRow,
 } from '../sql/auth.sql.js';
-import { conflict, forbidden, notFound } from '../utils/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { hashPassword } from '../utils/password.js';
 import { authService } from './auth.service.js';
 
@@ -85,10 +86,22 @@ class UserService {
     return item!;
   }
 
+  /** 校验角色存在，并阻止非超级管理员把用户挂到内置管理员角色上（防止提权） */
+  private async validateRoleIds(roleIds: number[], operator: AuthUser): Promise<void> {
+    const unique = [...new Set(roleIds)];
+    const fragment = sqlSelectRolesByIds(unique);
+    const rows = await db.rows<{ id: number; code: string }>(fragment.sql, fragment.params);
+    if (rows.length !== unique.length) throw badRequest('包含不存在的角色');
+    if (!operator.isSuperAdmin && rows.some((row) => row.code === 'admin')) {
+      throw forbidden('只有超级管理员可以分配管理员角色');
+    }
+  }
+
   async create(input: CreateUserInput, operator: AuthUser): Promise<UserItem> {
     if (input.roleIds.length === 0) {
       throw conflict('至少需要为用户分配一个角色');
     }
+    await this.validateRoleIds(input.roleIds, operator);
     const existing = await db.first<UserRow>(
       ...toArgs(sqlSelectUserByUsername(input.username)),
     );
@@ -105,13 +118,22 @@ class UserService {
       at,
     );
 
-    const insertId = await db.transaction(async (conn) => {
-      const [result] = await conn.query(insertFragment.sql, insertFragment.params);
-      const id = (result as { insertId: number }).insertId;
-      const rolesFragment = sqlInsertUserRoles(id, input.roleIds);
-      await conn.query(rolesFragment.sql, rolesFragment.params);
-      return id;
-    });
+    let insertId: number;
+    try {
+      insertId = await db.transaction(async (conn) => {
+        const [result] = await conn.query(insertFragment.sql, insertFragment.params);
+        const id = (result as { insertId: number }).insertId;
+        const rolesFragment = sqlInsertUserRoles(id, input.roleIds);
+        await conn.query(rolesFragment.sql, rolesFragment.params);
+        return id;
+      });
+    } catch (error) {
+      // 并发创建同名用户时唯一索引会抛 1062，转成 409
+      if ((error as { errno?: number }).errno === 1062) {
+        throw conflict('用户名已存在');
+      }
+      throw error;
+    }
 
     await authService.invalidateUser(insertId);
     return this.get(insertId);
@@ -130,6 +152,9 @@ class UserService {
     }
     if (input.roleIds && input.roleIds.length === 0) {
       throw conflict('至少需要为用户保留一个角色');
+    }
+    if (input.roleIds) {
+      await this.validateRoleIds(input.roleIds, operator);
     }
 
     const at = nowDateTime();

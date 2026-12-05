@@ -329,7 +329,8 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
               </p>
               <button
                 className="btn btn-primary h-8"
-                disabled={!canCommand || !online || sending}
+                // 设备离线时后端仍会保存影子期望值，因此属性设置不要求在线
+                disabled={!canCommand || sending}
                 onClick={sendProperty}
               >
                 <Send size={13} />

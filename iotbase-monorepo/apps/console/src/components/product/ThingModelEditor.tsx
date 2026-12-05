@@ -586,7 +586,7 @@ export function ThingModelEditor({
   onSaved?: () => void;
 }) {
   const canEdit = usePermission()('product:update');
-  const { data, isLoading, mutate } = useSWR<ThingModel>(
+  const { data, isLoading, error, mutate } = useSWR<ThingModel>(
     `/products/${productId}/thing-model`,
     fetcher,
   );
@@ -636,6 +636,8 @@ export function ThingModelEditor({
           events: model.events.map(({ id, ...rest }) => rest),
         },
       });
+      // 先把最新数据写入 SWR 缓存再清 dirty，避免下面的 effect 用旧 data 覆盖刚保存的 draft
+      await mutate(saved, { revalidate: false });
       setDraft(saved);
       setDirty(false);
       toast('物模型已保存');
@@ -646,6 +648,18 @@ export function ThingModelEditor({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (error && !draft) {
+    // 加载失败时禁止进入编辑态：保存是全量替换，空模型保存会清空已有物模型
+    return (
+      <div className="panel flex flex-col items-center gap-2 px-4 py-10 text-center">
+        <p className="text-[13px] text-coral-600">物模型加载失败：{error.message}</p>
+        <button className="btn btn-ghost" onClick={() => void mutate()}>
+          重试
+        </button>
+      </div>
+    );
   }
 
   if (isLoading && !draft) {
@@ -660,7 +674,11 @@ export function ThingModelEditor({
           {dirty && <Badge tone="amber">有未保存的修改</Badge>}
         </div>
         {canEdit && (
-          <button className="btn btn-primary" onClick={handleSave} disabled={saving || !dirty}>
+          <button
+            className="btn btn-primary"
+            onClick={handleSave}
+            disabled={saving || !dirty || !draft}
+          >
             {saving ? '保存中…' : '保存物模型'}
           </button>
         )}

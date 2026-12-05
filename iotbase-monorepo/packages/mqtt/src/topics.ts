@@ -25,9 +25,9 @@ export const thingTopics = {
     `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/service/${serviceId}/call`,
   serviceReply: (productKey: string, deviceId: string, serviceId: string) =>
     `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/service/${serviceId}/reply`,
-  /** 设备下行通配（订阅全部下行） */
+  /** 设备下行通配（订阅全部下行，含 service/{id}/call 等多层主题） */
   downAll: (productKey: string, deviceId: string) =>
-    `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/+/+`,
+    `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/#`,
 };
 
 /** 平台侧订阅：全部产品 / 设备的上行 Topic */

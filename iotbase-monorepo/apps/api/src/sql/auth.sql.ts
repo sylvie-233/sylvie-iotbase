@@ -200,9 +200,19 @@ export const sqlSelectRoles = (): SqlFragment => ({
 });
 
 export const sqlSelectRoleById = (id: number): SqlFragment => ({
-  sql: 'SELECT * FROM sys_role WHERE id = ? LIMIT 1',
+  sql: `SELECT r.*, (SELECT COUNT(*) FROM sys_user_role ur WHERE ur.role_id = r.id) AS user_count
+        FROM sys_role r WHERE r.id = ? LIMIT 1`,
   params: [id],
 });
+
+export const sqlSelectRolesByIds = (ids: number[]): SqlFragment => {
+  if (ids.length === 0) return { sql: 'SELECT 1 WHERE 1 = 0', params: [] };
+  const placeholders = ids.map(() => '?').join(',');
+  return {
+    sql: `SELECT id, code, name FROM sys_role WHERE id IN (${placeholders})`,
+    params: [...ids],
+  };
+};
 
 export const sqlSelectRolePermissions = (roleIds: number[]): SqlFragment => {
   if (roleIds.length === 0) return { sql: 'SELECT 1 WHERE 1 = 0', params: [] };

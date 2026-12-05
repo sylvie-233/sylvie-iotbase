@@ -29,6 +29,10 @@ function redact(value: unknown, depth = 0): unknown {
 function resolveAction(method: string, path: string): string {
   if (path.endsWith('/reset-password')) return 'reset_password';
   if (path.endsWith('/command')) return 'command';
+  // 指令下发端点（服务调用 / 属性设置）应记为 command，而不是笼统的 create
+  if (path.endsWith('/commands/service') || path.endsWith('/commands/property-set')) {
+    return 'command';
+  }
   if (path.endsWith('/status')) return 'update_status';
   switch (method) {
     case 'POST':

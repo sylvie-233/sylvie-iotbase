@@ -9,7 +9,8 @@ function randomHex(length: number): string {
     const byte = bytes[i]!;
     out += HEX[byte >> 4]! + HEX[byte & 0x0f]!;
   }
-  return out;
+  // 每次追加 2 位，奇数长度会多出 1 位，截断保证返回值严格等长
+  return out.slice(0, length);
 }
 
 /** 随机字母数字串（避免易混淆字符 0/O/1/I/l） */

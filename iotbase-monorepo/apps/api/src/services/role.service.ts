@@ -1,6 +1,6 @@
 import type { PermissionItem, RoleItem } from '@iotbase/types';
 import { nowDateTime } from '@iotbase/utils';
-import { db } from '../clients.js';
+import { cache, db } from '../clients.js';
 import {
   sqlCountRoleUsers,
   sqlDeleteRole,
@@ -27,7 +27,8 @@ export interface RoleInput {
 export interface RoleUpdateInput {
   name: string;
   description?: string | null;
-  permissions: string[];
+  /** 缺省时保留原权限 */
+  permissions?: string[];
 }
 
 function toRoleItem(row: RoleRow, permissions: string[]): RoleItem {
@@ -120,11 +121,15 @@ class RoleService {
     await db.transaction(async (conn) => {
       const updateFragment = sqlUpdateRole(roleId, input.name, input.description ?? null, at);
       await conn.query(updateFragment.sql, updateFragment.params);
-      const deleteFragment = sqlDeleteRolePermissions(roleId);
-      await conn.query(deleteFragment.sql, deleteFragment.params);
-      const insertFragment = sqlInsertRolePermissions(roleId, input.permissions);
-      await conn.query(insertFragment.sql, insertFragment.params);
+      if (input.permissions) {
+        const deleteFragment = sqlDeleteRolePermissions(roleId);
+        await conn.query(deleteFragment.sql, deleteFragment.params);
+        const insertFragment = sqlInsertRolePermissions(roleId, input.permissions);
+        await conn.query(insertFragment.sql, insertFragment.params);
+      }
     });
+    // 角色权限变化后立即失效该角色下用户的鉴权缓存，避免撤销权限后仍有 60s 越权窗口
+    await cache.delByPrefix('auth:user:');
     return this.get(roleId);
   }
 

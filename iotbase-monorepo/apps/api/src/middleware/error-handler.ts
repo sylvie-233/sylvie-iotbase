@@ -1,4 +1,5 @@
 import type { ErrorHandler, NotFoundHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { TsdbError } from '@iotbase/tsdb';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
@@ -12,6 +13,14 @@ export const errorHandler: ErrorHandler<AppEnv> = (error, c) => {
     return c.json(
       { code: error.code, message: error.message, data: error.details ?? null },
       error.status as 400,
+    );
+  }
+  if (error instanceof HTTPException) {
+    // 非法 JSON、请求体过大等由 Hono 抛出的 HTTPException，应按其状态码返回而不是 500
+    const status = error.status;
+    return c.json(
+      { code: status * 10, message: error.message || '请求错误', data: null },
+      status as 400,
     );
   }
   if (error instanceof TsdbError) {

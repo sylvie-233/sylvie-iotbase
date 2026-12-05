@@ -32,6 +32,8 @@ const client = mqtt.connect(broker, {
   password: deviceSecret,
   clean: true,
   reconnectPeriod: 3000,
+  // EMQX 认证资源短暂不可用时继续重试，避免一次 Not authorized 后永久断线
+  reconnectOnConnackError: true,
 });
 
 let temperature = 24.5;

@@ -104,7 +104,11 @@ export async function ensurePresetProduct(
 ): Promise<PresetProductResult> {
   const { list } = await listProducts(token);
   const candidates = list.filter(
-    (product) => product.category === '模拟器' && product.name === preset.productName,
+    (product) =>
+      product.category === '模拟器' &&
+      product.name === preset.productName &&
+      // 停用产品无法注册设备，不能复用
+      product.status !== 'disabled',
   );
   for (const candidate of candidates) {
     try {

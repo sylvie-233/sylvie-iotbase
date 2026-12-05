@@ -115,6 +115,8 @@ export function SettingsDrawer() {
           <button
             className="btn btn-ghost h-10 w-full"
             onClick={() => {
+              // 先落盘输入框中的配置，否则 reconnectAll 仍会使用 localStorage 里的旧地址
+              setSettings({ brokerUrl: brokerUrl.trim(), reportIntervalSec: interval });
               engine.reconnectAll();
               toast('info', '正在按当前配置重新连接…');
             }}

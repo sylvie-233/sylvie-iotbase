@@ -56,6 +56,7 @@ class ConfigService {
     description?: string | null,
   ): Promise<SystemConfigItem> {
     if (!KEY_RE.test(key)) throw badRequest('配置键不合法');
+    if (value === undefined) throw badRequest('配置值不能为空');
     const serialized = JSON.stringify(value);
     if (serialized && serialized.length > 4096) throw badRequest('配置值过大');
     const fragment = sqlUpsertConfig(key, value, description, nowDateTime());

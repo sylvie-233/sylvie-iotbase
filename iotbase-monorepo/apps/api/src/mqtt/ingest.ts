@@ -91,7 +91,16 @@ export function parseUplinkMessage(
 
   const ts = extractTs(body, now);
   const requestId = typeof body.id === 'string' ? body.id : null;
-  const code = typeof body.code === 'number' ? body.code : 0;
+  // 兼容设备把 code 序列化成字符串（"200"）；缺失或非法时用 -1 表示失败，
+  // 避免把无 code 的应答误判为成功。
+  const rawCode = body.code;
+  const numericCode =
+    typeof rawCode === 'number'
+      ? rawCode
+      : typeof rawCode === 'string' && rawCode.trim() !== ''
+        ? Number(rawCode)
+        : NaN;
+  const code = Number.isFinite(numericCode) ? numericCode : -1;
 
   if (parsed.kind === 'property') {
     if (parsed.action === 'post' && !parsed.reply) {
@@ -189,9 +198,21 @@ async function handleProperty(input: {
   const model = await loadThingModel(device.productId);
   const propertyMap = new Map(model.properties.map((item) => [item.identifier, item]));
 
-  const entries = Object.entries(message.params).filter(
-    ([, value]) => value !== undefined && value !== null,
-  );
+  const entries = Object.entries(message.params).filter(([identifier, value]) => {
+    if (value === undefined || value === null) return false;
+    // 物模型已定义属性时只接受已知标识符：避免拼写错误产生垃圾子表与影子字段，
+    // 也避免设备用任意 identifier 无限建表。物模型为空时保留旧的宽松行为。
+    return propertyMap.size === 0 || propertyMap.has(identifier);
+  });
+  if (entries.length === 0) {
+    log.warn(
+      { deviceId: device.deviceId, identifiers: Object.keys(message.params) },
+      '忽略未在物模型中定义的属性上报',
+    );
+    await deviceService.updateLastSeen(device.deviceId);
+    return;
+  }
+  const acceptedParams = Object.fromEntries(entries);
   const items = entries.map(([identifier, value]) => ({
     deviceId: device.deviceId,
     productKey: device.productKey,
@@ -211,7 +232,7 @@ async function handleProperty(input: {
   }
 
   try {
-    await deviceService.mergeReported(device.id, message.params);
+    await deviceService.mergeReported(device.id, acceptedParams);
     if (await touchDevice(device)) {
       events.emit(PlatformEvents.DEVICE_ONLINE, device);
     }
@@ -222,7 +243,7 @@ async function handleProperty(input: {
 
   events.emit(PlatformEvents.PROPERTY_REPORTED, {
     device,
-    params: message.params,
+    params: acceptedParams,
     ts: message.ts,
   } satisfies PropertyReportedPayload);
 }
@@ -348,6 +369,8 @@ let service: MqttService | null = null;
 let connected = false;
 let subscribePromise: Promise<void> | null = null;
 let lastAuthHintAt = 0;
+let lastErrorLogAt = 0;
+let connectedLogged = false;
 
 export function isMqttIngestConnected(): boolean {
   return connected;
@@ -366,8 +389,8 @@ async function subscribeAll(mqtt: MqttService): Promise<void> {
   const uplinkFilter = env.mqtt.shareGroup
     ? shared(env.mqtt.shareGroup, UPLINK_FILTER)
     : UPLINK_FILTER;
-  await mqtt.subscribe(uplinkFilter, dispatchMessage, 1);
-  await mqtt.subscribe([SYS_CLIENT_CONNECTED, SYS_CLIENT_DISCONNECTED], dispatchMessage, 0);
+  await mqtt.subscribe(uplinkFilter, 1);
+  await mqtt.subscribe([SYS_CLIENT_CONNECTED, SYS_CLIENT_DISCONNECTED], 0);
   log.info(
     { filter: uplinkFilter, group: env.mqtt.shareGroup || '(non-shared)' },
     'MQTT 上行订阅已就绪',
@@ -391,6 +414,12 @@ export async function startMqttIngest(): Promise<void> {
 
   mqtt.raw.on('connect', () => {
     connected = true;
+    if (!connectedLogged) {
+      connectedLogged = true;
+      log.info({ url: env.mqtt.url }, 'MQTT 接入已连接');
+    } else {
+      log.info('MQTT 接入已重连');
+    }
     subscribePromise = subscribeAll(mqtt).catch((error) => {
       log.warn({ err: error }, 'MQTT 订阅失败，稍后重连时重试');
     });
@@ -399,8 +428,12 @@ export async function startMqttIngest(): Promise<void> {
     connected = false;
   });
   mqtt.raw.on('error', (error) => {
-    log.warn({ err: error }, 'MQTT 连接错误');
-    // CONNACK 拒绝认证（code 5）时给出排查提示，避免每 3 秒刷屏
+    // 断线期间 mqtt.js 每 3 秒重试一次，错误日志按分钟节流避免刷屏
+    if (Date.now() - lastErrorLogAt > 60_000) {
+      lastErrorLogAt = Date.now();
+      log.warn({ err: error }, 'MQTT 连接错误');
+    }
+    // CONNACK 拒绝认证（code 5）时给出排查提示
     if ((error as { code?: number }).code === 5 && Date.now() - lastAuthHintAt > 60_000) {
       lastAuthHintAt = Date.now();
       log.warn(
@@ -416,9 +449,9 @@ export async function startMqttIngest(): Promise<void> {
   try {
     await mqtt.connect();
     await (subscribePromise ?? Promise.resolve());
-    log.info({ url: env.mqtt.url }, 'MQTT 接入已连接');
   } catch (error) {
-    log.warn({ err: error }, 'MQTT 接入连接失败，设备消息暂不可用');
+    // reconnectOnConnackError 已开启，客户端会在后台按 reconnectPeriod 自动重试
+    log.warn({ err: error }, 'MQTT 首次连接失败，将在后台自动重试');
   }
 }
 

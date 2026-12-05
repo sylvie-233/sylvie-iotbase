@@ -91,7 +91,9 @@ export function registerAuthRoutes(app: App): void {
         4290,
       );
     }
-    const limited = await cache.rateLimit(`auth:login:${ip}:${username}`, 10, 300);
+    // 限流键用规范化用户名，避免 Admin/admin 或首尾空格绕过；登录本体仍按数据库规则校验
+    const usernameKey = username.trim().toLowerCase();
+    const limited = await cache.rateLimit(`auth:login:${ip}:${usernameKey}`, 10, 300);
     if (!limited.allowed) {
       throw new AppError(
         `登录尝试过于频繁，请 ${limited.resetSeconds} 秒后再试`,

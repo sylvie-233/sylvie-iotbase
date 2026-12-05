@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import {
   Copy,
@@ -98,6 +98,8 @@ function GenericPropertyControl({ device, property }: { device: VirtualDevice; p
 
 function TextPropertyInput({ initial, onCommit }: { initial: string; onCommit: (value: string) => void }) {
   const [value, setValue] = useState(initial);
+  // 平台通过 property/set 下发新值时同步输入框，避免失焦时用旧值覆盖平台值
+  useEffect(() => setValue(initial), [initial]);
   return (
     <input
       className="input h-8 w-[180px] text-[12px]"

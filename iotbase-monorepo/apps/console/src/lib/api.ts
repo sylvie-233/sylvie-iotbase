@@ -85,6 +85,10 @@ export async function downloadFile(
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!response.ok) {
+    if (response.status === 401) {
+      setToken(null);
+      window.dispatchEvent(new Event('iotbase:unauthorized'));
+    }
     let message = `导出失败（HTTP ${response.status}）`;
     try {
       const envelope = (await response.json()) as ApiEnvelope<unknown>;

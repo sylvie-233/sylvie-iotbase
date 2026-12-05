@@ -19,7 +19,7 @@ import {
   sqlUpdateCommandTimeout,
   type CommandLogRow,
 } from '../sql/command.sql.js';
-import { AppError, conflict, notFound } from '../utils/errors.js';
+import { AppError, badRequest, conflict, notFound } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
 import { deviceService } from './device.service.js';
 import { productService } from './product.service.js';
@@ -151,6 +151,14 @@ class CommandService {
     operatorId: number | null,
   ): Promise<{ shadow: DeviceShadow; command: CommandLogItem | null }> {
     const device = await deviceService.get(devicePk);
+    // 属性设置必须与物模型一致：拒绝未知属性与只读属性，避免影子/指令日志被任意 key 污染
+    const model = await productService.getThingModel(device.productId);
+    const propertyMap = new Map(model.properties.map((item) => [item.identifier, item]));
+    for (const key of Object.keys(desired)) {
+      const definition = propertyMap.get(key);
+      if (!definition) throw badRequest(`物模型中不存在属性：${key}`);
+      if (definition.accessMode === 'r') throw badRequest(`属性 ${key} 为只读，不能设置`);
+    }
     const shadow = await deviceService.setDesired(devicePk, desired);
     if (device.status !== 'online') {
       return { shadow, command: null };

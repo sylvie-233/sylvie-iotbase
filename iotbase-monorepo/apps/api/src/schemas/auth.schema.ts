@@ -54,7 +54,8 @@ export const createRoleSchema = z.object({
 export const updateRoleSchema = z.object({
   name: z.string().min(1, '请输入角色名称').max(64),
   description: z.string().max(255).optional().nullable(),
-  permissions: z.array(z.string()).default([]),
+  // 缺省表示保持原权限；如果默认成 []，只改名称的请求会把角色权限清空
+  permissions: z.array(z.string()).optional(),
 });
 
 export const idParamSchema = z.object({

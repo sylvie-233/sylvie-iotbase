@@ -49,15 +49,16 @@ class EmulatorEngine {
     useEmulatorStore.getState().pushLog(key, { dir, topic, text });
   }
 
-  private publish(key: string, topic: string, payload: unknown, note: string): void {
+  private publish(key: string, topic: string, payload: unknown, note: string): boolean {
     const conn = this.conns.get(key);
     if (!conn || !conn.client.connected) {
       this.log(key, 'sys', 'publish', `MQTT 未连接，${note} 未发送`);
-      return;
+      return false;
     }
     conn.client.publish(topic, JSON.stringify(payload), { qos: 1 });
     this.log(key, 'out', topic, note);
     useEmulatorStore.getState().bumpCounter(key, 'out');
+    return true;
   }
 
   connectAll(): void {
@@ -74,16 +75,28 @@ class EmulatorEngine {
     useEmulatorStore.getState().patchDevice(key, { status: 'connecting', lastError: null });
     this.log(key, 'sys', 'connect', `连接 ${settings.brokerUrl}`);
 
-    const client = mqtt.connect(settings.brokerUrl, {
-      clientId: device.deviceId,
-      username: device.productKey,
-      password: device.secret,
-      clean: true,
-      protocolVersion: 4,
-      keepalive: 30,
-      reconnectPeriod: 4000,
-      connectTimeout: 8000,
-    });
+    let client: MqttClient;
+    try {
+      client = mqtt.connect(settings.brokerUrl, {
+        clientId: device.deviceId,
+        username: device.productKey,
+        password: device.secret,
+        clean: true,
+        protocolVersion: 4,
+        keepalive: 30,
+        reconnectPeriod: 4000,
+        connectTimeout: 8000,
+        // EMQX 重启或认证资源短暂 down 时会返回 Not authorized；
+        // 默认行为是放弃重连，这里必须开启才能自动恢复。
+        reconnectOnConnackError: true,
+      });
+    } catch (error) {
+      // mqtt.connect 对非法 URL 会同步抛错（如空串 / 缺少协议），不能让它中断批量重连
+      const message = error instanceof Error ? error.message : 'Broker 地址不合法';
+      useEmulatorStore.getState().patchDevice(key, { status: 'error', lastError: message });
+      this.log(key, 'sys', 'error', `连接失败：${message}`);
+      return;
+    }
     const conn: Connection = { client, timer: null };
     this.conns.set(key, conn);
 
@@ -112,6 +125,11 @@ class EmulatorEngine {
     });
 
     client.on('close', () => {
+      // 断线后停止周期上报，避免“未发送”日志刷屏与错误的最近上报时间
+      if (conn.timer) {
+        clearInterval(conn.timer);
+        conn.timer = null;
+      }
       const current = this.device(key);
       if (current && current.status !== 'idle') {
         useEmulatorStore.getState().patchDevice(key, { status: 'offline' });
@@ -140,7 +158,7 @@ class EmulatorEngine {
       clearTimeout(pending);
       this.reportTimers.delete(key);
     }
-    conn.client.removeAllListeners();
+    // 不要 removeAllListeners：会连带移除 mqtt.js 内部监听，导致其状态不同步/抛未捕获 error
     conn.client.end(true);
     this.conns.delete(key);
     useEmulatorStore.getState().patchDevice(key, { status: 'idle', lastError: null });
@@ -176,13 +194,13 @@ class EmulatorEngine {
       }
     }
     const params = preset ? preset.report(state) : this.genericReport(device, state);
-    this.publish(
+    const sent = this.publish(
       key,
       `${this.base(device)}/property/post`,
       { id: `report-${randomId()}`, version: '1.0', params, ts: Date.now() },
       `上报 ${previewParams(params)}`,
     );
-    useEmulatorStore.getState().patchDevice(key, { lastReportAt: Date.now() });
+    if (sent) useEmulatorStore.getState().patchDevice(key, { lastReportAt: Date.now() });
   }
 
   /** 控制台/卡片的本地操作：立即应用到状态并上报（模拟物理按键） */
@@ -211,7 +229,9 @@ class EmulatorEngine {
       const value = params[property.identifier];
       switch (property.dataType) {
         case 'bool':
-          patch[property.identifier] = Boolean(value);
+          // Boolean("false") === true，必须显式判断
+          patch[property.identifier] =
+            value === true || value === 1 || value === '1' || value === 'true';
           break;
         case 'int':
         case 'float':

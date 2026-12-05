@@ -147,8 +147,11 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 ## 告警
 
-- 规则 `iot_alarm_rule`：`threshold`（属性比较）/ `event`（物模型事件）/ `offline`（设备离线）；作用域支持产品级（可再限定设备），阈值/事件规则必须指定产品，离线规则至少指定产品或设备。
-- 规则引擎订阅内部事件：属性上报评估阈值规则（未命中则自动清除同规则同设备的未清除告警）、事件上报按事件标识与级别过滤触发、设备离线触发离线规则、设备上线自动清除离线告警。
+- 规则 `iot_alarm_rule`：`threshold`（属性比较）/ `event`（物模型事件）/ `offline`（设备离线）；作用域支持产品、单设备、设备分组与标签（任一标签命中），阈值/事件规则必须指定产品，离线规则至少指定产品或设备。
+- 规则引擎字段：`conditions`（多条件，最多 10 个）、`condition_logic`（AND/OR）、`actions`（动作数组，最多 10 个）、`scope_tags`、`scope_group_id`、`for_seconds`（阈值条件持续秒数）、`hit_count`、`last_triggered_at`。旧规则无 `conditions` 时回退到 `identifier/operator/threshold`；无 `actions` 时默认创建告警。
+- 规则引擎订阅内部事件：属性上报用「最新值状态（内存 + 影子兜底）」评估阈值规则（未命中则清除同规则同设备的未清除告警并重置持续时间）、事件上报按事件标识/级别过滤后以事件参数评估条件、设备离线触发离线规则、设备上线自动清除离线告警。`for_seconds` 使用缓存键 `rule:sustain:{ruleId}:{devicePk}`，每个连续命中周期只执行一次动作。
+- 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、command（`commandService.sendService` / `setPropertyDesired`）；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
+- 规则调试 `POST /api/alarm-rules/{id}/test` 只评估条件与动作预览，无副作用；执行记录 `GET /api/alarm-rules/{id}/executions` 分页返回。
 - 收敛：同一规则 + 同一设备存在 `active/acknowledged` 告警时只累加 `event_count` 与 `last_at`，不重复建单；告警级别 `critical/major/minor/info`。
 - 静默窗口：告警清除后 `silence_minutes` 分钟内再次触发时重新打开同一条记录（status=active、次数 +1、清空确认/清除信息），不新建记录、不重复推送；0 表示关闭。
 - 生命周期：`active → acknowledged → cleared`（支持人工确认/清除与条件恢复自动清除，`auto_cleared` 标记）；`POST /api/alarms/batch` 批量确认/清除（最多 200 条）。

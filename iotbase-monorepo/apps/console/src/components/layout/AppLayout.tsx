@@ -1,8 +1,10 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ChevronRight, Radio, UserRound } from 'lucide-react';
+import { ChevronRight, Radio } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { navGroups, pageTitles } from './nav';
+import { UserMenu } from './UserMenu';
 import { useHealth } from '@/hooks/useHealth';
+import { ToastViewport } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 
 function Sidebar() {
@@ -119,12 +121,7 @@ function Topbar() {
           <span className={`status-dot ${health.dot}`} />
           {health.text}
         </span>
-        <span className="flex items-center gap-2 border-l border-mist-200 pl-5">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-mist-100 text-slate-600">
-            <UserRound size={13} />
-          </span>
-          <span className="text-[12px] font-medium text-ink-900">管理员</span>
-        </span>
+        <UserMenu />
       </div>
     </header>
   );
@@ -142,6 +139,7 @@ export function AppLayout() {
           </div>
         </main>
       </div>
+      <ToastViewport />
     </div>
   );
 }

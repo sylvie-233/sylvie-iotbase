@@ -13,6 +13,7 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
+    "@iotbase/types": "workspace:*",
     "clsx": "^2.1.1",
     "echarts": "^5.5.1",
     "lucide-react": "^0.469.0",

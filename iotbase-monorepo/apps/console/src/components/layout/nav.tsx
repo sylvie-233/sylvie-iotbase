@@ -7,7 +7,9 @@ import {
   Cpu,
   Gauge,
   LineChart,
+  ScrollText,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -16,7 +18,6 @@ export interface NavItem {
   href?: string;
   icon: ReactNode;
   disabled?: boolean;
-  hint?: string;
 }
 
 export interface NavGroup {
@@ -44,7 +45,14 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: '时序数据', icon: <LineChart size={16} strokeWidth={1.8} />, disabled: true },
       { label: '告警中心', icon: <BellRing size={16} strokeWidth={1.8} />, disabled: true },
-      { label: '用户与权限', icon: <ShieldCheck size={16} strokeWidth={1.8} />, disabled: true },
+    ],
+  },
+  {
+    title: '系统管理',
+    items: [
+      { label: '用户管理', to: '/system/users', icon: <Users size={16} strokeWidth={1.8} /> },
+      { label: '角色权限', to: '/system/roles', icon: <ShieldCheck size={16} strokeWidth={1.8} /> },
+      { label: '审计日志', to: '/system/audit', icon: <ScrollText size={16} strokeWidth={1.8} /> },
     ],
   },
   {
@@ -57,4 +65,7 @@ export const navGroups: NavGroup[] = [
 
 export const pageTitles: Record<string, string> = {
   '/': '平台概览',
+  '/system/users': '用户管理',
+  '/system/roles': '角色权限',
+  '/system/audit': '审计日志',
 };

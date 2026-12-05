@@ -1,0 +1,28 @@
+/** 权限点编码（与 sys_permission.code 一致） */
+export const Permissions = {
+  DASHBOARD_VIEW: 'dashboard:view',
+
+  PRODUCT_VIEW: 'product:view',
+  PRODUCT_CREATE: 'product:create',
+  PRODUCT_UPDATE: 'product:update',
+  PRODUCT_DELETE: 'product:delete',
+
+  DEVICE_VIEW: 'device:view',
+  DEVICE_CREATE: 'device:create',
+  DEVICE_UPDATE: 'device:update',
+  DEVICE_DELETE: 'device:delete',
+  DEVICE_COMMAND: 'device:command',
+
+  TELEMETRY_VIEW: 'telemetry:view',
+
+  ALARM_VIEW: 'alarm:view',
+  ALARM_MANAGE: 'alarm:manage',
+
+  USER_VIEW: 'user:view',
+  USER_MANAGE: 'user:manage',
+  ROLE_MANAGE: 'role:manage',
+  AUDIT_VIEW: 'audit:view',
+  SYSTEM_MANAGE: 'system:manage',
+} as const;
+
+export type PermissionCode = (typeof Permissions)[keyof typeof Permissions];

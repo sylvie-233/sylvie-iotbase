@@ -1,14 +1,8 @@
 import { create } from 'zustand';
+import type { AuthUser } from '@iotbase/types';
 import { getToken, setToken } from '@/lib/api';
 
-export interface AuthUser {
-  id: number;
-  username: string;
-  name: string;
-  roles: string[];
-  permissions: string[];
-  isSuperAdmin: boolean;
-}
+export type { AuthUser };
 
 interface AuthState {
   token: string | null;

@@ -3,9 +3,15 @@ import { cors } from 'hono/cors';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { cache, db } from './clients.js';
+import { auditMiddleware } from './middleware/audit.js';
+import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLoggerMiddleware } from './middleware/request-logger.js';
+import { registerAuthRoutes } from './routes/auth.routes.js';
+import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerRoleRoutes } from './routes/roles.routes.js';
+import { registerUserRoutes } from './routes/users.routes.js';
 import { logger } from './utils/logger.js';
 
 async function main(): Promise<void> {
@@ -13,8 +19,14 @@ async function main(): Promise<void> {
 
   app.use('*', cors({ origin: env.corsOrigin }));
   app.use('*', requestLoggerMiddleware);
+  app.use('/api/*', auditMiddleware);
+  app.use('/api/*', authenticate);
 
   registerHealthRoutes(app);
+  registerAuthRoutes(app);
+  registerUserRoutes(app);
+  registerRoleRoutes(app);
+  registerAuditRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);

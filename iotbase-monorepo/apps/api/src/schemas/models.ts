@@ -1,0 +1,78 @@
+import { z } from '@hono/zod-openapi';
+import { apiResponseSchema } from '../utils/response.js';
+
+export const authUserSchema = z.object({
+  id: z.number(),
+  username: z.string(),
+  name: z.string(),
+  email: z.string().nullable(),
+  roles: z.array(z.string()),
+  permissions: z.array(z.string()),
+  isSuperAdmin: z.boolean(),
+});
+
+export const loginResultSchema = apiResponseSchema(
+  z.object({
+    token: z.string(),
+    user: authUserSchema,
+  }),
+);
+
+export const userSchema = z.object({
+  id: z.number(),
+  username: z.string(),
+  name: z.string(),
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  status: z.number(),
+  isSuperAdmin: z.boolean(),
+  roles: z.array(z.object({ id: z.number(), code: z.string(), name: z.string() })),
+  lastLoginAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const roleSchema = z.object({
+  id: z.number(),
+  code: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  isBuiltin: z.boolean(),
+  permissions: z.array(z.string()),
+  userCount: z.number(),
+});
+
+export const permissionSchema = z.object({
+  id: z.number(),
+  code: z.string(),
+  name: z.string(),
+  groupName: z.string(),
+  description: z.string().nullable(),
+});
+
+export const auditLogSchema = z.object({
+  id: z.number(),
+  userId: z.number().nullable(),
+  username: z.string().nullable(),
+  action: z.string(),
+  resource: z.string(),
+  resourceId: z.string().nullable(),
+  method: z.string(),
+  path: z.string(),
+  status: z.number(),
+  ip: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  detail: z.unknown().nullable(),
+  createdAt: z.string(),
+});
+
+export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
+  return apiResponseSchema(
+    z.object({
+      list: z.array(item),
+      total: z.number(),
+      page: z.number(),
+      pageSize: z.number(),
+      totalPages: z.number(),
+    }),
+  );
+}

@@ -1,0 +1,54 @@
+import type { MiddlewareHandler } from 'hono';
+import type { PermissionCode } from '@iotbase/types';
+import { authService } from '../services/auth.service.js';
+import { forbidden, unauthorized } from '../utils/errors.js';
+import { moduleLogger } from '../utils/logger.js';
+import type { AppEnv } from '../types/context.js';
+
+const log = moduleLogger('auth');
+
+const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/health', '/api/openapi.json', '/api/docs']);
+
+/** JWT 认证：解析 Bearer Token，加载用户与权限到上下文 */
+export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (PUBLIC_PATHS.has(c.req.path)) {
+    await next();
+    return;
+  }
+  const header = c.req.header('authorization') ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) throw unauthorized();
+
+  const userId = await authService.verifyToken(token);
+  if (!userId) throw unauthorized();
+
+  const user = await authService.getAuthUser(userId);
+  if (!user) throw unauthorized('账号不存在或已停用');
+
+  c.set('user', user);
+  await next();
+};
+
+/** 权限点校验（多个编码时为“任一满足”） */
+export function requirePermission(...codes: PermissionCode[]): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const user = c.get('user');
+    if (!user) throw unauthorized();
+    if (user.isSuperAdmin) {
+      await next();
+      return;
+    }
+    const allowed = codes.some((code) => user.permissions.includes(code));
+    if (!allowed) {
+      log.warn({ userId: user.id, codes, path: c.req.path }, '权限校验未通过');
+      throw forbidden();
+    }
+    await next();
+  };
+}
+
+export function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  const forwarded = c.req.header('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0]!.trim();
+  return c.req.header('x-real-ip') ?? '127.0.0.1';
+}

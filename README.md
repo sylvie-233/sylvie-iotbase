@@ -62,12 +62,12 @@ pnpm dev            # API http://localhost:3000 · 控制台 http://localhost:30
 
 API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localhost:18083>（admin / public）。
 
-默认管理员账号见各模块说明（初始化种子 `admin / Admin@123456`）。
+默认管理员账号：`admin / Admin@123456`（首次登录后请在用户菜单中修改密码）。
 
 ## 模块进度
 
 - [x] M0 工程骨架与中间件编排
-- [ ] M1 认证与 RBAC
+- [x] M1 认证与 RBAC（用户 / 角色 / 权限点 / 审计）
 - [ ] M2 物模型与产品
 - [ ] M3 设备管理与设备影子
 - [ ] M4 MQTT 接入与时序数据

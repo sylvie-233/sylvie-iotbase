@@ -63,7 +63,17 @@ pnpm dev                      # api:3000 · console:3001
 - 设备密钥只在创建设备时明文返回一次，落库存哈希；重置密钥同样只返回一次。
 - 遥测数据只进 TDengine；MySQL 只保留设备最新值 / 影子的轻量快照，避免双写全量历史。
 - 前端登录态存 `localStorage`（`iotbase_token`），请求带 `Authorization: Bearer`。
-- 管理端页面：深色侧边栏 + 浅色内容区，主色电光青 `#0e9f9f` / 深蓝 `#0b1f33`，风格参考 ThingsBoard / JetLinks。
+- 管理端页面：深色侧边栏 + 浅色内容区，主色氧化青 `#0e7c7b` / 深蓝 `#0b1f33`，风格参考 ThingsBoard / JetLinks。
+
+## 认证与权限
+
+- 登录：`POST /api/auth/login`（`username` + `password`），返回 JWT + 用户权限点；默认管理员 `admin / Admin@123456`（初始化 SQL 种子）。
+- 密码使用 Node `scrypt`（`scrypt$salt$hash`）落库，`sys_user.password_hash` 需 `VARCHAR(255)`。
+- JWT 使用 `jose` HS256，有效期由 `JWT_EXPIRES_IN` 控制；`authenticate` 中间件校验后从缓存（60s）加载用户与权限点，停用账号立即无法访问。
+- 权限点为 `域:动作` 字符串（见 `packages/types/src/permissions.ts`），路由用 `requirePermission(...codes)` 保护；超级管理员绕过校验。
+- 所有非 GET 请求经 `auditMiddleware` 写入 `sys_audit_log`（敏感字段脱敏），登录成功 / 失败由 AuthService 单独记录。
+- 登录接口按 IP + 用户名限流（10 次 / 5 分钟）。
+- 权限点种子在 `scripts/init/01-auth.sql`，新增模块时同步追加权限点并授予 admin 角色（`INSERT IGNORE ... WHERE r.code='admin'`）。
 
 ## Git 工作流
 

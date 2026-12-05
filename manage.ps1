@@ -1,6 +1,6 @@
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('up', 'down', 'reset', 'status', 'logs', 'dev', 'init')]
+  [ValidateSet('up', 'stack', 'down', 'reset', 'status', 'logs', 'dev', 'init')]
   [string]$Command = 'up',
   [string]$Service = ''
 )
@@ -36,6 +36,15 @@ switch ($Command) {
     Write-Host '  TDengine   localhost:6041 (REST)'
     Write-Host ''
     Write-Host '下一步：cd iotbase-monorepo; pnpm install; pnpm db:init; pnpm dev'
+    Write-Host '或全栈容器化运行（含 API / 控制台 / 模拟器）：pwsh ./manage.ps1 stack'
+  }
+  'stack' {
+    Invoke-Compose @('--profile', 'apps', 'up', '-d', '--build')
+    Write-Host ''
+    Write-Host '全栈容器已启动（首次构建需要几分钟）：'
+    Write-Host '  控制台     http://localhost:3001'
+    Write-Host '  模拟器     http://localhost:3002'
+    Write-Host '  API 文档   http://localhost:3000/api/docs'
   }
   'down' {
     Invoke-Compose @('down')

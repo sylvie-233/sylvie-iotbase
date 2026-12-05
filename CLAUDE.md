@@ -37,7 +37,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `scripts/docker-compose.yml` | MySQL 8 + Redis 7 + EMQX 5 + TDengine 3 编排，`init/` 下 SQL 首次启动自动执行 |
+| `scripts/docker-compose.yml` | 中间件（MySQL 8 + Redis 7 + EMQX 5 + TDengine 3）；`--profile apps` 额外提供 API / 控制台 / 模拟器容器，`init/` 下 SQL 首次启动自动执行 |
 | `scripts/emqx/emqx.conf` | EMQX 5 认证（HTTP 密码认证）与 ACL（HTTP 授权）配置 |
 | `iotbase-monorepo/apps/api` | Hono API。分层：`routes/` 用 `@hono/zod-openapi` 声明接口 → `controllers/` → `services/` → `sql/` 参数化 SQL。`mqtt/` 为接入与发布，`tsdb/` 为 TDengine 访问，`jobs/` 为定时任务 |
 | `iotbase-monorepo/apps/console` | React + Vite 管理控制台，Tailwind v4 + SWR + Zustand + ECharts |
@@ -54,6 +54,7 @@
 
 ```powershell
 pwsh ./manage.ps1 up          # 启动中间件
+pwsh ./manage.ps1 stack       # 全栈容器（--profile apps，构建 API/控制台/模拟器）
 cd iotbase-monorepo
 pnpm install                  # npmmirror 镜像
 pnpm db:init                  # 执行 scripts/init/*.sql（幂等）
@@ -66,6 +67,16 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 设备模拟器：<http://localhost:3002>
 - 后台巡检参数：`JOBS_ENABLED` / `DEVICE_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_TIMEOUT_SEC`（见 `apps/api/.env.example`）
 - MQTT 认证自检：`pwsh ./scripts/diagnose-mqtt.ps1`（容器 / EMQX 配置 / 日志 / 容器到宿主回调）或 `pnpm --filter @iotbase/api diagnose:mqtt`；Windows 控制台 UTF-8 由 `apps/api/scripts/console-utf8.mjs` 与 `manage.ps1` 处理
+- 容器化运行：`manage.ps1 stack` 等价于 `docker compose -f scripts/docker-compose.yml --profile apps up -d --build`；仅中间件模式与全栈模式共用数据卷，但端口互斥。
+
+## 容器化约定
+
+- 三个应用各自带 `Dockerfile`，compose `apps` profile 编排；构建上下文统一为 `../iotbase-monorepo`（相对 `scripts/`），配合根 `.dockerignore`。
+- API：`pnpm --filter @iotbase/api... build` 后 `pnpm --filter @iotbase/api --prod deploy --legacy`，运行 `node dist/main.js`；环境变量走 compose（DB/Redis/TDengine/MQTT/JOBS_*），生产必须覆盖 `JWT_SECRET`。
+- 控制台：Vite 构建 + `nginx:1.27-alpine`，`apps/console/nginx.conf` 托管 SPA、`/api` 反代 `api:3000`（Docker DNS resolver 变量写法）。
+- 模拟器：`NEXT_STANDALONE=1` 与 `API_BASE_URL=http://api:3000` 作为构建参数，运行 `node apps/emulator/server.js`；浏览器仍直连宿主 `ws://localhost:8083/mqtt`。
+- EMQX 回调使用 `http://host.docker.internal:3000`，本机开发与全栈容器（API 发布 3000）都适用；若只用容器内网络可改为 `http://api:3000`（仅全栈模式）。
+- 修改端口、环境变量、`emqx.conf`、构建参数时，同步更新 `scripts/.env.example`、README 与 `docs/项目使用说明.md`。
 
 ## 实现约定
 

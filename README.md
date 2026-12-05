@@ -76,6 +76,19 @@ API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localho
 
 默认管理员账号：`admin / Admin@123456`（首次登录后请在用户菜单中修改密码）。
 
+## 全栈容器化（可选）
+
+默认流程适合本地开发（热更新）。也可以把 API、控制台、模拟器一并构建进 Docker，一条命令启动；EMQX 回调经宿主机已发布端口访问 API，不受本机 Node 防火墙影响：
+
+```powershell
+pwsh ./manage.ps1 stack
+# 等价：docker compose -f scripts/docker-compose.yml --profile apps up -d --build
+```
+
+- 控制台 <http://localhost:3001> · 模拟器 <http://localhost:3002> · API <http://localhost:3000>
+- 首次构建需数分钟；修改代码后重新执行 `stack` 即可重建
+- 容器模式没有热更新，日常开发仍建议 `manage.ps1 up` + `pnpm dev`；两种模式共用数据卷，但不要同时启动（端口冲突）
+
 ## 设备模拟器（Device Studio）
 
 浏览器里的虚拟设备工作室：模拟电灯、风扇、空调与温湿度传感器，以真实的一机一密凭证通过 MQTT（WebSocket）接入平台，完成「属性上报 → 影子 → 指令下发 → 回执」的完整闭环，无需真实硬件。

@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+
+# ---------- 构建阶段 ----------
+FROM node:22-alpine AS build
+
+WORKDIR /app
+
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+RUN npm config set registry "$NPM_REGISTRY" \
+ && npm install -g pnpm@10.17.1 --no-fund --no-audit \
+ && pnpm config set registry "$NPM_REGISTRY"
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/console/package.json apps/console/package.json
+COPY apps/emulator/package.json apps/emulator/package.json
+COPY packages/cache/package.json packages/cache/package.json
+COPY packages/db/package.json packages/db/package.json
+COPY packages/logger/package.json packages/logger/package.json
+COPY packages/mqtt/package.json packages/mqtt/package.json
+COPY packages/tsconfig/package.json packages/tsconfig/package.json
+COPY packages/tsdb/package.json packages/tsdb/package.json
+COPY packages/types/package.json packages/types/package.json
+COPY packages/utils/package.json packages/utils/package.json
+
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+RUN pnpm --filter @iotbase/console... build
+
+# ---------- 运行阶段：Nginx 托管 SPA 并代理 API ----------
+FROM nginx:1.27-alpine AS runner
+
+ENV TZ=Asia/Shanghai
+
+COPY apps/console/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/apps/console/dist /usr/share/nginx/html
+
+EXPOSE 80

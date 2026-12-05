@@ -7,7 +7,11 @@ import type { NextConfig } from 'next';
  */
 const apiBaseUrl = process.env.API_BASE_URL ?? 'http://127.0.0.1:3000';
 
+// Docker 构建时启用 standalone 输出（运行阶段只拷贝最小依赖）。
+const standaloneOutput = process.env.NEXT_STANDALONE === '1' ? 'standalone' : undefined;
+
 const nextConfig: NextConfig = {
+  output: standaloneOutput,
   reactStrictMode: true,
   transpilePackages: ['@iotbase/types'],
   async rewrites() {

@@ -272,6 +272,40 @@ export const sqlSelectActiveAlarm = (ruleId: number, devicePk: number): SqlFragm
   params: [ruleId, devicePk],
 });
 
+/** 静默窗口内最近一条已清除告警（用于重新打开而非新建） */
+export const sqlSelectRecentClearedAlarm = (
+  ruleId: number,
+  devicePk: number,
+  clearedAfter: string,
+): SqlFragment => ({
+  sql: `SELECT * FROM iot_alarm_record
+        WHERE rule_id = ? AND device_pk = ? AND status = 'cleared'
+          AND cleared_at IS NOT NULL AND cleared_at >= ?
+        ORDER BY cleared_at DESC, id DESC LIMIT 1`,
+  params: [ruleId, devicePk, clearedAfter],
+});
+
+/** 静默窗口内重新打开已清除告警 */
+export const sqlReopenAlarm = (
+  id: number,
+  input: { content: string; value: number | null; detail: unknown },
+  at: string,
+): SqlFragment => ({
+  sql: `UPDATE iot_alarm_record SET
+          status = 'active', content = ?, value = ?, detail = ?, last_at = ?,
+          event_count = event_count + 1, acknowledged_at = NULL, acknowledged_by = NULL,
+          cleared_at = NULL, cleared_by = NULL, auto_cleared = 0, updated_at = ?
+        WHERE id = ? AND status = 'cleared'`,
+  params: [
+    input.content.slice(0, 255),
+    input.value,
+    input.detail === null || input.detail === undefined ? null : JSON.stringify(input.detail),
+    at,
+    at,
+    id,
+  ],
+});
+
 export const sqlInsertAlarm = (input: {
   ruleId: number;
   ruleName: string;
@@ -375,3 +409,42 @@ export const sqlCountActiveAlarmsByLevel = (): SqlFragment => ({
         WHERE status IN ('active', 'acknowledged') GROUP BY level`,
   params: [],
 });
+
+/** 近 N 天新增告警趋势（按首次触发日期分组） */
+export const sqlAlarmTrend = (fromDate: string): SqlFragment => ({
+  sql: `SELECT DATE_FORMAT(first_at, '%Y-%m-%d') AS day, COUNT(*) AS total
+        FROM iot_alarm_record
+        WHERE first_at >= ?
+        GROUP BY day ORDER BY day ASC`,
+  params: [`${fromDate} 00:00:00`],
+});
+
+const idPlaceholders = (ids: number[]): string => ids.map(() => '?').join(',');
+
+export const sqlBatchAcknowledgeAlarms = (
+  ids: number[],
+  userId: number,
+  at: string,
+): SqlFragment => {
+  if (ids.length === 0) return { sql: 'SELECT 1 WHERE 1 = 0', params: [] };
+  return {
+    sql: `UPDATE iot_alarm_record
+          SET status = 'acknowledged', acknowledged_at = ?, acknowledged_by = ?, updated_at = ?
+          WHERE id IN (${idPlaceholders(ids)}) AND status = 'active'`,
+    params: [at, userId, at, ...ids],
+  };
+};
+
+export const sqlBatchClearAlarms = (
+  ids: number[],
+  userId: number,
+  at: string,
+): SqlFragment => {
+  if (ids.length === 0) return { sql: 'SELECT 1 WHERE 1 = 0', params: [] };
+  return {
+    sql: `UPDATE iot_alarm_record
+          SET status = 'cleared', cleared_at = ?, cleared_by = ?, auto_cleared = 0, updated_at = ?
+          WHERE id IN (${idPlaceholders(ids)}) AND status IN ('active', 'acknowledged')`,
+    params: [at, userId, at, ...ids],
+  };
+};

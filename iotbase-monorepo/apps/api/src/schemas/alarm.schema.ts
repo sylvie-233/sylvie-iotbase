@@ -41,3 +41,8 @@ export const alarmRecordQuerySchema = z.object({
 export const alarmIdParamSchema = z.object({
   id: z.string().regex(/^\d+$/, 'ID 必须为数字'),
 });
+
+export const alarmBatchSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1, '请选择告警').max(200),
+  action: z.enum(['acknowledge', 'clear']),
+});

@@ -3,6 +3,7 @@ import { Permissions } from '@iotbase/types';
 import type { App } from '../app.js';
 import { requirePermission } from '../middleware/auth.js';
 import {
+  alarmBatchSchema,
   alarmIdParamSchema,
   alarmRecordQuerySchema,
   alarmRuleInputSchema,
@@ -159,6 +160,29 @@ const typeLabel: Record<string, string> = {
   offline: '离线',
 };
 
+const batchRoute = createRoute({
+  method: 'post',
+  path: '/api/alarms/batch',
+  tags: ['告警'],
+  summary: '批量确认 / 清除告警（最多 200 条）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_MANAGE)] as const,
+  request: {
+    body: { content: { 'application/json': { schema: alarmBatchSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '更新数量',
+      content: {
+        'application/json': {
+          schema: apiResponseSchema(z.object({ updated: z.number() })),
+        },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
 const acknowledgeRoute = createRoute({
   method: 'post',
   path: '/api/alarms/{id}/acknowledge',
@@ -278,6 +302,19 @@ export function registerAlarmRoutes(app: App): void {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${filename}"`,
     });
+  });
+
+  app.openapi(batchRoute, async (c) => {
+    const operator = c.get('user');
+    const { ids, action } = c.req.valid('json');
+    const updated = await alarmService.batchAction(ids, action, operator.id);
+    return c.json(
+      okBody(
+        { updated },
+        action === 'acknowledge' ? `已确认 ${updated} 条告警` : `已清除 ${updated} 条告警`,
+      ),
+      200,
+    );
   });
 
   app.openapi(acknowledgeRoute, async (c) => {

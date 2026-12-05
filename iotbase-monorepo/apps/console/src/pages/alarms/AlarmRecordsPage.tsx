@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
-import { BellRing, Download, Search } from 'lucide-react';
+import { BellRing, Download, Search, X } from 'lucide-react';
 import type { AlarmLevel, AlarmRecordItem, AlarmStats, Paginated } from '@iotbase/types';
 import { apiRequest, ApiError, downloadFile, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
@@ -43,6 +43,9 @@ export function AlarmRecordsPage() {
     action: 'acknowledge' | 'clear';
   } | null>(null);
   const [working, setWorking] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [batchAction, setBatchAction] = useState<'acknowledge' | 'clear' | null>(null);
+  const [batchWorking, setBatchWorking] = useState(false);
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (status) query.set('status', status);
@@ -58,10 +61,34 @@ export function AlarmRecordsPage() {
     refreshInterval: 10_000,
   });
 
+  const records = data?.list ?? [];
+  const allSelected = records.length > 0 && records.every((item) => selected.has(item.id));
+  const trend = stats?.trend ?? [];
+  const trendMax = Math.max(1, ...trend.map((point) => point.total));
+  const trendTotal = trend.reduce((sum, point) => sum + point.total, 0);
+
+  function clearSelection(): void {
+    setSelected(new Set());
+  }
+
+  function toggleAll(): void {
+    setSelected(allSelected ? new Set() : new Set(records.map((item) => item.id)));
+  }
+
+  function toggleOne(id: number): void {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   function submitSearch(event: FormEvent) {
     event.preventDefault();
     setPage(1);
     setKeyword(searchInput.trim());
+    clearSelection();
   }
 
   async function handleAction() {
@@ -80,6 +107,30 @@ export function AlarmRecordsPage() {
       toast(error instanceof ApiError ? error.message : '操作失败', 'error');
     } finally {
       setWorking(false);
+    }
+  }
+
+  async function handleBatchAction() {
+    if (!batchAction || selected.size === 0) return;
+    setBatchWorking(true);
+    try {
+      const result = await apiRequest<{ updated: number }>('/alarms/batch', {
+        method: 'POST',
+        body: { ids: [...selected], action: batchAction },
+      });
+      toast(
+        batchAction === 'acknowledge'
+          ? `已确认 ${result.updated} 条告警`
+          : `已清除 ${result.updated} 条告警`,
+      );
+      setBatchAction(null);
+      clearSelection();
+      void mutate();
+      void mutateStats();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : '批量操作失败', 'error');
+    } finally {
+      setBatchWorking(false);
     }
   }
 
@@ -104,18 +155,21 @@ export function AlarmRecordsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">告警中心</h1>
           <p className="mt-1 text-[13px] text-slate-600">
-            阈值、事件与离线告警统一收敛台账，支持确认与清除。
+            阈值、事件与离线告警统一收敛台账，支持确认、清除与批量处置。
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button className="btn btn-ghost" onClick={handleExport} disabled={exporting}>
             <Download size={14} />
             {exporting ? '导出中…' : '导出 CSV'}
           </button>
+          <Link to="/alarms/channels" className="btn btn-ghost">
+            通知渠道
+          </Link>
           <Link to="/alarms/rules" className="btn btn-ghost">
             管理告警规则
           </Link>
@@ -157,6 +211,46 @@ export function AlarmRecordsPage() {
         </div>
       </section>
 
+      <section className="panel px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="panel-title">近 7 天新增告警</div>
+            <div className="mt-0.5 text-[11px] text-slate-400">按首次触发日期统计</div>
+          </div>
+          <div className="text-[12px] text-slate-500">
+            共 <span className="data-num font-medium text-ink-900">{trendTotal}</span> 条
+          </div>
+        </div>
+        <div className="mt-4 flex items-end gap-1.5">
+          {(trend.length > 0 ? trend : Array.from({ length: 7 }, (_, index) => ({
+            date: `--${index}`,
+            total: 0,
+          }))).map((point) => {
+            const height = point.total === 0 ? 2 : Math.max(8, Math.round((point.total / trendMax) * 100));
+            return (
+              <div
+                key={point.date}
+                className="group flex flex-1 flex-col items-center gap-1"
+                title={`${point.date}：${point.total} 条`}
+              >
+                <span className="text-[10px] text-slate-400 opacity-0 transition-opacity group-hover:opacity-100">
+                  {point.total}
+                </span>
+                <div className="flex h-20 w-full items-end">
+                  <div
+                    className="w-full rounded-t-[2px] bg-teal-500/75 transition-colors group-hover:bg-teal-600"
+                    style={{ height: `${height}%` }}
+                  />
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  {point.date.startsWith('--') ? '' : point.date.slice(5)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <div className="panel">
         <div className="flex flex-wrap items-center gap-2 border-b border-mist-200 px-4 py-3">
           <form className="flex items-center gap-2" onSubmit={submitSearch}>
@@ -182,6 +276,7 @@ export function AlarmRecordsPage() {
             onChange={(event) => {
               setStatus(event.target.value);
               setPage(1);
+              clearSelection();
             }}
           >
             <option value="">全部状态</option>
@@ -195,6 +290,7 @@ export function AlarmRecordsPage() {
             onChange={(event) => {
               setLevel(event.target.value);
               setPage(1);
+              clearSelection();
             }}
           >
             <option value="">全部级别</option>
@@ -205,10 +301,49 @@ export function AlarmRecordsPage() {
           </select>
         </div>
 
+        {selected.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 bg-teal-50/50 px-4 py-2">
+            <span className="text-[12px] text-teal-800">
+              已选 <span className="data-num font-semibold">{selected.size}</span> 条告警
+            </span>
+            <div className="flex items-center gap-2">
+              {canManage && (
+                <>
+                  <button
+                    className="btn btn-ghost h-7"
+                    onClick={() => setBatchAction('acknowledge')}
+                  >
+                    批量确认
+                  </button>
+                  <button
+                    className="btn btn-ghost h-7 text-coral-600"
+                    onClick={() => setBatchAction('clear')}
+                  >
+                    批量清除
+                  </button>
+                </>
+              )}
+              <button className="btn btn-ghost h-7" onClick={clearSelection}>
+                <X size={13} />
+                取消选择
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="hairline-table">
             <thead>
               <tr>
+                <th className="w-10">
+                  <input
+                    type="checkbox"
+                    className="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    aria-label="全选当前页告警"
+                  />
+                </th>
                 <th>级别</th>
                 <th>告警内容</th>
                 <th>设备</th>
@@ -222,14 +357,14 @@ export function AlarmRecordsPage() {
             <tbody>
               {isLoading && (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-400">
+                  <td colSpan={9} className="py-10 text-center text-slate-400">
                     正在加载告警…
                   </td>
                 </tr>
               )}
-              {!isLoading && (data?.list.length ?? 0) === 0 && (
+              {!isLoading && records.length === 0 && (
                 <tr>
-                  <td colSpan={8}>
+                  <td colSpan={9}>
                     <EmptyState
                       icon={<BellRing size={16} />}
                       title="暂无告警"
@@ -243,8 +378,17 @@ export function AlarmRecordsPage() {
                   </td>
                 </tr>
               )}
-              {data?.list.map((item) => (
-                <tr key={item.id}>
+              {records.map((item) => (
+                <tr key={item.id} className={selected.has(item.id) ? 'bg-teal-50/40' : undefined}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      className="checkbox"
+                      checked={selected.has(item.id)}
+                      onChange={() => toggleOne(item.id)}
+                      aria-label={`选择告警 ${item.content}`}
+                    />
+                  </td>
                   <td>
                     <Badge tone={levelMeta[item.level]?.tone ?? 'slate'}>
                       {levelMeta[item.level]?.label ?? item.level}
@@ -307,10 +451,10 @@ export function AlarmRecordsPage() {
               ))}
               {expanded !== null && (
                 <tr>
-                  <td colSpan={8} className="bg-mist-50">
+                  <td colSpan={9} className="bg-mist-50">
                     <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-slate-600">
                       {JSON.stringify(
-                        data?.list.find((item) => item.id === expanded) ?? {},
+                        records.find((item) => item.id === expanded) ?? {},
                         null,
                         2,
                       )}
@@ -326,7 +470,10 @@ export function AlarmRecordsPage() {
           page={page}
           pageSize={PAGE_SIZE}
           total={data?.total ?? 0}
-          onChange={setPage}
+          onChange={(next) => {
+            setPage(next);
+            clearSelection();
+          }}
         />
       </div>
 
@@ -336,13 +483,26 @@ export function AlarmRecordsPage() {
         description={
           actionTarget?.action === 'acknowledge'
             ? '确认后告警转为「已确认」，等待恢复或人工清除。'
-            : '清除后该告警归档，规则再次触发时将生成新告警。'
+            : '清除后该告警归档；规则在静默窗口内再次触发时会重新打开同一条告警。'
         }
         confirmText={actionTarget?.action === 'acknowledge' ? '确认' : '清除'}
         danger={actionTarget?.action === 'clear'}
         loading={working}
         onConfirm={handleAction}
         onClose={() => setActionTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(batchAction)}
+        title={batchAction === 'acknowledge' ? '批量确认告警' : '批量清除告警'}
+        description={`将对选中的 ${selected.size} 条告警执行「${
+          batchAction === 'acknowledge' ? '确认' : '清除'
+        }」操作。`}
+        confirmText={batchAction === 'acknowledge' ? '批量确认' : '批量清除'}
+        danger={batchAction === 'clear'}
+        loading={batchWorking}
+        onConfirm={handleBatchAction}
+        onClose={() => setBatchAction(null)}
       />
     </div>
   );

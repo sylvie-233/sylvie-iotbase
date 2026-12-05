@@ -18,6 +18,7 @@ import { registerDeviceGroupRoutes } from './routes/device-group.routes.js';
 import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerNotifyChannelRoutes } from './routes/notify-channel.routes.js';
 import { registerProductRoutes } from './routes/product.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
   registerCommandRoutes(app);
   registerTelemetryRoutes(app);
   registerAlarmRoutes(app);
+  registerNotifyChannelRoutes(app);
   registerDashboardRoutes(app);
   registerSystemRoutes(app);
 

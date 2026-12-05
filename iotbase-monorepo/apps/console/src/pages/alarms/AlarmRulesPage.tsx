@@ -381,6 +381,9 @@ function RuleFormModal({
               value={form.silenceMinutes}
               onChange={(event) => setForm({ ...form, silenceMinutes: event.target.value })}
             />
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              清除后 N 分钟内再次触发会重新打开同一条告警，不重复推送；0 表示关闭。
+            </p>
           </div>
           <div className="flex items-end pb-1.5">
             <label className="flex items-center gap-2 text-[12px] text-slate-600">

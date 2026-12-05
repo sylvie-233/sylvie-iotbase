@@ -7,7 +7,7 @@ import type {
   Paginated,
   ThingModel,
 } from '@iotbase/types';
-import { buildPaginated, normalizePage, nowDateTime } from '@iotbase/utils';
+import { buildPaginated, formatDateTime, normalizePage, nowDateTime } from '@iotbase/utils';
 import { cache, db } from '../clients.js';
 import {
   events,
@@ -18,6 +18,9 @@ import {
 import type { DeviceItem } from '@iotbase/types';
 import {
   sqlAcknowledgeAlarm,
+  sqlAlarmTrend,
+  sqlBatchAcknowledgeAlarms,
+  sqlBatchClearAlarms,
   sqlClearAlarm,
   sqlClearAlarmsByRuleDevice,
   sqlClearOfflineAlarms,
@@ -28,6 +31,7 @@ import {
   sqlDeleteAlarmRule,
   sqlInsertAlarm,
   sqlInsertAlarmRule,
+  sqlReopenAlarm,
   sqlSelectActiveAlarm,
   sqlSelectAlarmRecordById,
   sqlSelectAlarmRecords,
@@ -35,6 +39,7 @@ import {
   sqlSelectAlarmRuleById,
   sqlSelectAlarmRules,
   sqlSelectEnabledRulesForProduct,
+  sqlSelectRecentClearedAlarm,
   sqlTriggerAlarm,
   sqlUpdateAlarmRule,
   type AlarmRecordRow,
@@ -42,7 +47,7 @@ import {
 } from '../sql/alarm.sql.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
-import { configService } from './config.service.js';
+import { notifyChannelService } from './notify-channel.service.js';
 import { productService } from './product.service.js';
 
 const log = moduleLogger('alarm');
@@ -344,9 +349,16 @@ class AlarmService {
   }
 
   async stats(): Promise<AlarmStats> {
-    const [statusRows, levelRows] = await Promise.all([
+    const days: string[] = [];
+    const now = Date.now();
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      days.push(formatDateTime(new Date(now - offset * 86_400_000)).slice(0, 10));
+    }
+    const trendFragment = sqlAlarmTrend(days[0]!);
+    const [statusRows, levelRows, trendRows] = await Promise.all([
       db.rows<{ status: string; total: number }>(sqlCountAlarmsByStatus().sql),
       db.rows<{ level: string; total: number }>(sqlCountActiveAlarmsByLevel().sql),
+      db.rows<{ day: string; total: number }>(trendFragment.sql, trendFragment.params),
     ]);
     const byStatus = new Map(statusRows.map((row) => [row.status, row.total]));
     const byLevel: Record<AlarmLevel, number> = {
@@ -361,13 +373,37 @@ class AlarmService {
     const active = byStatus.get('active') ?? 0;
     const acknowledged = byStatus.get('acknowledged') ?? 0;
     const cleared = byStatus.get('cleared') ?? 0;
+    const trendMap = new Map(trendRows.map((row) => [String(row.day), Number(row.total) || 0]));
     return {
       active,
       acknowledged,
       cleared,
       total: active + acknowledged + cleared,
       byLevel,
+      trend: days.map((date) => ({ date, total: trendMap.get(date) ?? 0 })),
     };
+  }
+
+  /** 批量确认 / 清除（最多 200 条） */
+  async batchAction(
+    ids: number[],
+    action: 'acknowledge' | 'clear',
+    userId: number,
+  ): Promise<number> {
+    const unique = [...new Set(ids)].slice(0, 200);
+    if (unique.length === 0) return 0;
+    const at = nowDateTime();
+    const fragment =
+      action === 'acknowledge'
+        ? sqlBatchAcknowledgeAlarms(unique, userId, at)
+        : sqlBatchClearAlarms(unique, userId, at);
+    const result = await db.execute(fragment.sql, fragment.params);
+    if (action === 'clear') {
+      for (const id of unique) {
+        events.emit(PlatformEvents.ALARM_CLEARED, { alarmId: id, auto: false });
+      }
+    }
+    return result.affectedRows;
   }
 
   // ---- 规则引擎 ----
@@ -412,6 +448,35 @@ class AlarmService {
       await db.execute(fragment.sql, fragment.params);
       return;
     }
+
+    // 静默窗口：告警清除后 N 分钟内再次触发时重新打开原告警，避免重复建单与重复通知
+    const silence = Math.max(0, Number(rule.silence_minutes) || 0);
+    if (silence > 0) {
+      const cutoff = formatDateTime(new Date(Date.now() - silence * 60_000));
+      const recent = await db.first<AlarmRecordRow>(
+        ...toArgs(sqlSelectRecentClearedAlarm(rule.id, device.id, cutoff)),
+      );
+      if (recent) {
+        const reopen = sqlReopenAlarm(
+          recent.id,
+          { content: data.content, value: data.value, detail: data.detail },
+          at,
+        );
+        await db.execute(reopen.sql, reopen.params);
+        events.emit(PlatformEvents.ALARM_RAISED, {
+          alarmId: recent.id,
+          ruleId: rule.id,
+          devicePk: device.id,
+          level: rule.level,
+        });
+        log.info(
+          { rule: rule.name, deviceId: device.deviceId, silenceMinutes: silence },
+          '静默窗口内重新打开告警',
+        );
+        return;
+      }
+    }
+
     const fragment = sqlInsertAlarm({
       ruleId: rule.id,
       ruleName: rule.name,
@@ -435,65 +500,24 @@ class AlarmService {
     });
     log.info({ rule: rule.name, deviceId: device.deviceId }, '触发告警');
 
-    void this.notifyWebhook({
+    // 新告警才推送通知；收敛更新与静默窗口内的重新打开不重复推送
+    void notifyChannelService.notifyAlarm({
       alarmId: result.insertId,
-      rule,
-      device,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      ruleType: rule.rule_type,
+      level: rule.level,
       content: data.content,
       value: data.value,
       detail: data.detail,
-      at,
+      occurredAt: at,
+      device: {
+        id: device.id,
+        deviceId: device.deviceId,
+        name: device.deviceName,
+        productKey: device.productKey,
+      },
     });
-  }
-
-  /** 告警产生时按配置推送 Webhook（收敛更新不重复推送） */
-  private async notifyWebhook(input: {
-    alarmId: number;
-    rule: AlarmRuleRow;
-    device: DeviceItem;
-    content: string;
-    value: number | null;
-    detail: unknown;
-    at: string;
-  }): Promise<void> {
-    try {
-      const url = String(await configService.getValue<string>('alarm.webhook_url', '')).trim();
-      if (!url) return;
-      if (!/^https?:\/\//i.test(url)) {
-        log.warn({ url }, '告警 Webhook 地址不是合法的 http(s) URL');
-        return;
-      }
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'alarm.raised',
-          occurredAt: input.at,
-          alarm: {
-            id: input.alarmId,
-            ruleId: input.rule.id,
-            ruleName: input.rule.name,
-            ruleType: input.rule.rule_type,
-            level: input.rule.level,
-            content: input.content,
-            value: input.value,
-            detail: input.detail,
-            device: {
-              id: input.device.id,
-              deviceId: input.device.deviceId,
-              name: input.device.deviceName,
-              productKey: input.device.productKey,
-            },
-          },
-        }),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) {
-        log.warn({ status: response.status }, '告警 Webhook 返回非 2xx');
-      }
-    } catch (error) {
-      log.warn({ err: error }, '告警 Webhook 发送失败');
-    }
   }
 
   private async onPropertyReported(payload: PropertyReportedPayload): Promise<void> {

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Users,
+  Webhook,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -85,6 +86,12 @@ export const navGroups: NavGroup[] = [
         icon: <SlidersHorizontal size={16} strokeWidth={1.8} />,
         permission: 'alarm:view',
       },
+      {
+        label: '通知渠道',
+        to: '/alarms/channels',
+        icon: <Webhook size={16} strokeWidth={1.8} />,
+        permission: 'alarm:manage',
+      },
     ],
   },
   {
@@ -130,6 +137,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/products')) return 'product:view';
   if (pathname.startsWith('/device-groups')) return 'device:view';
   if (pathname.startsWith('/devices')) return 'device:view';
+  if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
   if (pathname.startsWith('/alarms')) return 'alarm:view';
   if (pathname.startsWith('/system/users')) return 'user:view';
   if (pathname.startsWith('/system/roles')) return 'role:manage';
@@ -145,6 +153,7 @@ export const pageTitles: Record<string, string> = {
   '/device-groups': '设备分组',
   '/alarms': '告警中心',
   '/alarms/rules': '告警规则',
+  '/alarms/channels': '通知渠道',
   '/system/users': '用户管理',
   '/system/roles': '角色权限',
   '/system/audit': '审计日志',

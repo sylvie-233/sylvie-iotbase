@@ -275,6 +275,22 @@ export const alarmStatsSchema = z.object({
     minor: z.number(),
     info: z.number(),
   }),
+  trend: z.array(
+    z.object({
+      date: z.string(),
+      total: z.number(),
+    }),
+  ),
+});
+
+export const notifyChannelSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  channelType: z.enum(['generic', 'wecom', 'dingtalk', 'feishu']),
+  webhookUrl: z.string(),
+  enabled: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
 });
 
 export const dashboardOverviewSchema = apiResponseSchema(

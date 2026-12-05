@@ -65,7 +65,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - API 文档：<http://localhost:3000/api/docs>
 - 设备模拟器：<http://localhost:3002>
 - 后台巡检参数：`JOBS_ENABLED` / `DEVICE_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_TIMEOUT_SEC`（见 `apps/api/.env.example`）
-- MQTT 认证自检：`pnpm --filter @iotbase/api diagnose:mqtt`（API 健康 / EMQX 回调 / Broker 连接）；Windows 控制台 UTF-8 由 `apps/api/scripts/console-utf8.mjs` 与 `manage.ps1` 处理
+- MQTT 认证自检：`pwsh ./scripts/diagnose-mqtt.ps1`（容器 / EMQX 配置 / 日志 / 容器到宿主回调）或 `pnpm --filter @iotbase/api diagnose:mqtt`；Windows 控制台 UTF-8 由 `apps/api/scripts/console-utf8.mjs` 与 `manage.ps1` 处理
 
 ## 实现约定
 

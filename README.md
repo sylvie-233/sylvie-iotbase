@@ -72,7 +72,7 @@ pnpm dev            # API :3000 · 控制台 :3001 · 设备模拟器 :3002
 
 API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localhost:18083>（admin / public）。
 
-> Windows 提示：PowerShell 5.1 若遇中文日志乱码，执行 `chcp 65001`（`pnpm dev` 与 `manage.ps1` 已内置 UTF-8 处理）。MQTT 接入异常可运行 `pnpm --filter @iotbase/api diagnose:mqtt` 自检。
+> Windows 提示：PowerShell 5.1 若遇中文日志乱码，执行 `chcp 65001`（`pnpm dev` 与 `manage.ps1` 已内置 UTF-8 处理）。MQTT 接入异常可运行 `pwsh ./scripts/diagnose-mqtt.ps1` 或 `pnpm --filter @iotbase/api diagnose:mqtt` 自检。
 
 默认管理员账号：`admin / Admin@123456`（首次登录后请在用户菜单中修改密码）。
 

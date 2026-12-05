@@ -428,6 +428,19 @@ export const sceneDeviceSchema = z.object({
   icon: z.string().nullable(),
 });
 
+export const sceneTelemetrySchema = z.object({
+  devicePk: z.number(),
+  updatedAt: z.string().nullable(),
+  values: z.array(
+    z.object({
+      identifier: z.string(),
+      name: z.string(),
+      unit: z.string().nullable(),
+      value: z.any(),
+    }),
+  ),
+});
+
 export const sceneAlarmSchema = z.object({
   id: z.number(),
   devicePk: z.number(),

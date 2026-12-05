@@ -15,6 +15,21 @@ export interface SceneListItem {
   updatedAt: string;
 }
 
+/** 场景节点上展示的单个遥测值 */
+export interface SceneTelemetryValue {
+  identifier: string;
+  name: string;
+  unit: string | null;
+  value: unknown;
+}
+
+/** 场景内设备的最新上报值（来自设备影子 reported） */
+export interface SceneTelemetryItem {
+  devicePk: number;
+  updatedAt: string | null;
+  values: SceneTelemetryValue[];
+}
+
 /** 场景内设备的未清除告警，用于平面图告警叠加 */
 export interface SceneAlarmItem {
   id: number;

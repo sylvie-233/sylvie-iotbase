@@ -34,6 +34,7 @@ import type {
   SceneDrawing,
   SceneInput,
   SceneLayoutDevice,
+  SceneTelemetryItem,
 } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
@@ -61,6 +62,16 @@ const alarmMeta: Record<
   minor: { label: '一般', tone: 'blue', dot: 'bg-ink-700' },
   info: { label: '提示', tone: 'slate', dot: 'bg-slate-400' },
 };
+
+function formatTelemetryValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+  }
+  if (typeof value === 'boolean') return value ? '开' : '关';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
 
 function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));
@@ -93,6 +104,12 @@ export function SceneDetailPage() {
     { refreshInterval: 60_000 },
   );
 
+  const [showTelemetry, setShowTelemetry] = useState(false);
+  const { data: sceneTelemetry } = useSWR<SceneTelemetryItem[]>(
+    Number.isFinite(scenePk) && showTelemetry ? `/scenes/${scenePk}/telemetry` : null,
+    fetcher,
+    { refreshInterval: 10_000 },
+  );
   const { data: sceneAlarms } = useSWR<SceneAlarmItem[]>(
     Number.isFinite(scenePk) ? `/scenes/${scenePk}/alarms` : null,
     fetcher,
@@ -201,6 +218,10 @@ export function SceneDetailPage() {
   const sceneDeviceMap = useMemo(
     () => new Map((scene?.devices ?? []).map((device) => [device.devicePk, device])),
     [scene],
+  );
+  const telemetryMap = useMemo(
+    () => new Map((sceneTelemetry ?? []).map((item) => [item.devicePk, item])),
+    [sceneTelemetry],
   );
   const alarmMap = useMemo(() => {
     const map = new Map<number, SceneAlarmItem[]>();
@@ -907,6 +928,19 @@ export function SceneDetailPage() {
                     适应
                   </button>
                 </div>
+                <button
+                  className={clsx(
+                    'flex items-center gap-1 rounded-xs border px-2 py-1 text-[11px] transition-colors',
+                    showTelemetry
+                      ? 'border-teal-500 bg-teal-50 text-teal-700'
+                      : 'border-mist-200 text-slate-500 hover:border-mist-300',
+                  )}
+                  onClick={() => setShowTelemetry((current) => !current)}
+                  title="在设备节点下方显示最新遥测"
+                >
+                  <Activity size={12} />
+                  遥测
+                </button>
               </div>
               <div className="flex items-center gap-2 text-[11px]">
                 {(['online', 'offline', 'inactive', 'disabled'] as DeviceStatus[]).map((status) => (
@@ -1112,6 +1146,7 @@ export function SceneDetailPage() {
                   const label = item.label || meta.deviceName;
                   const alarms = alarmMap.get(item.devicePk) ?? [];
                   const worst = alarms[0];
+                  const telemetry = telemetryMap.get(item.devicePk);
                   return (
                     <button
                       key={item.devicePk}
@@ -1159,6 +1194,19 @@ export function SceneDetailPage() {
                       <span className="max-w-[120px] truncate rounded-[2px] bg-ink-950/70 px-1.5 py-0.5 text-[10px] text-white">
                         {label}
                       </span>
+                      {showTelemetry && telemetry && telemetry.values.length > 0 && (
+                        <span className="max-w-[160px] truncate rounded-[2px] border border-mist-200 bg-white/95 px-1.5 py-0.5 text-[9px] text-slate-600 shadow-sm">
+                          {telemetry.values
+                            .slice(0, 2)
+                            .map(
+                              (value) =>
+                                `${value.name} ${formatTelemetryValue(value.value)}${
+                                  value.unit ? value.unit : ''
+                                }`,
+                            )
+                            .join(' · ')}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

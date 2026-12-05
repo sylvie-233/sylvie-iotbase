@@ -2,6 +2,7 @@ import type {
   DeviceStatus,
   SceneAlarmItem,
   SceneDetail,
+  SceneTelemetryItem,
   SceneDeviceItem,
   SceneDrawing,
   SceneInput,
@@ -16,13 +17,17 @@ import {
   sqlInsertScene,
   sqlInsertSceneDevice,
   sqlSelectDeviceIdsExisting,
+  sqlSelectPropertyMeta,
   sqlSelectSceneActiveAlarms,
   sqlSelectSceneById,
+  sqlSelectSceneReported,
   sqlSelectSceneDevices,
   sqlSelectScenes,
   sqlUpdateScene,
   type SceneAlarmRow,
   type SceneDeviceRow,
+  type ScenePropertyRow,
+  type SceneReportedRow,
   type SceneRow,
 } from '../sql/scene.sql.js';
 import { badRequest, notFound } from '../utils/errors.js';
@@ -118,6 +123,49 @@ class SceneService {
       content: item.content,
       lastAt: item.last_at,
     }));
+  }
+
+  /** 场景内设备的最新属性值（影子 reported + 物模型名称/单位） */
+  async listTelemetry(id: number): Promise<SceneTelemetryItem[]> {
+    const row = await db.first<SceneRow>(...toArgs(sqlSelectSceneById(id)));
+    if (!row) throw notFound('场景不存在');
+    const fragment = sqlSelectSceneReported(id);
+    const rows = await db.rows<SceneReportedRow>(fragment.sql, fragment.params);
+    const productIds = [...new Set(rows.map((item) => Number(item.product_id)))].filter(
+      (value) => Number.isFinite(value),
+    );
+    const properties =
+      productIds.length > 0
+        ? (() => {
+            const meta = sqlSelectPropertyMeta(productIds);
+            return db.rows<ScenePropertyRow>(meta.sql, meta.params);
+          })()
+        : Promise.resolve([] as ScenePropertyRow[]);
+    const propertyRows = await properties;
+    const metaMap = new Map<string, { name: string; unit: string | null }>();
+    for (const property of propertyRows) {
+      const specs = parseJson<{ unit?: string }>(property.specs, {});
+      metaMap.set(`${property.product_id}:${property.identifier}`, {
+        name: property.name,
+        unit: specs.unit ?? null,
+      });
+    }
+    return rows.map((item) => {
+      const reported = parseJson<Record<string, unknown>>(item.reported, {});
+      const values = Object.entries(reported)
+        .map(([identifier, value]) => {
+          const meta = metaMap.get(`${item.product_id}:${identifier}`);
+          if (!meta) return null;
+          return { identifier, name: meta.name, unit: meta.unit, value };
+        })
+        .filter((value): value is NonNullable<typeof value> => value !== null)
+        .slice(0, 8);
+      return {
+        devicePk: item.device_pk,
+        updatedAt: item.updated_at ?? null,
+        values,
+      };
+    });
   }
 
   async create(input: SceneInput, operatorId: number): Promise<SceneDetail> {

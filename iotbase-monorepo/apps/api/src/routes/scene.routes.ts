@@ -8,7 +8,12 @@ import {
   sceneLayoutSchema,
   sceneUpdateSchema,
 } from '../schemas/scene.schema.js';
-import { sceneAlarmSchema, sceneDetailSchema, sceneListItemSchema } from '../schemas/models.js';
+import {
+  sceneAlarmSchema,
+  sceneDetailSchema,
+  sceneListItemSchema,
+  sceneTelemetrySchema,
+} from '../schemas/models.js';
 import { sceneService } from '../services/scene.service.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
 
@@ -103,6 +108,25 @@ const deleteRoute = createRoute({
   },
 });
 
+const telemetryRoute = createRoute({
+  method: 'get',
+  path: '/api/scenes/{id}/telemetry',
+  tags: ['数字孪生'],
+  summary: '场景内设备最新属性值（平面图遥测标签）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.SCENE_VIEW)] as const,
+  request: { params: sceneIdParamSchema },
+  responses: {
+    200: {
+      description: '设备最新属性值',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.array(sceneTelemetrySchema)) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
 const alarmsRoute = createRoute({
   method: 'get',
   path: '/api/scenes/{id}/alarms',
@@ -189,6 +213,12 @@ export function registerSceneRoutes(app: App): void {
     const { id } = c.req.valid('param');
     await sceneService.remove(Number(id));
     return c.json(okBody(null, '场景已删除'), 200);
+  });
+
+  app.openapi(telemetryRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const telemetry = await sceneService.listTelemetry(Number(id));
+    return c.json(okBody(telemetry), 200);
   });
 
   app.openapi(alarmsRoute, async (c) => {

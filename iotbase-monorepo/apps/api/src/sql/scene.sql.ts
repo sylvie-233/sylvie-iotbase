@@ -15,6 +15,20 @@ export interface SceneRow {
   device_count?: number;
 }
 
+export interface SceneReportedRow {
+  device_pk: number;
+  product_id: number;
+  reported: unknown;
+  updated_at: string | null;
+}
+
+export interface ScenePropertyRow {
+  product_id: number;
+  identifier: string;
+  name: string;
+  specs: unknown;
+}
+
 export interface SceneAlarmRow {
   id: number;
   device_pk: number;
@@ -58,6 +72,24 @@ export const sqlSelectSceneActiveAlarms = (sceneId: number, limit = 200): SqlFra
         ORDER BY FIELD(a.level, 'critical', 'major', 'minor', 'info'), a.last_at DESC
         LIMIT ?`,
   params: [sceneId, limit],
+});
+
+export const sqlSelectSceneReported = (sceneId: number): SqlFragment => ({
+  sql: `SELECT d.device_pk, dev.product_id, s.reported, s.updated_at
+        FROM iot_scene_device d
+        JOIN iot_device dev ON dev.id = d.device_pk
+        LEFT JOIN iot_device_shadow s ON s.device_pk = d.device_pk
+        WHERE d.scene_id = ?
+        ORDER BY d.id ASC`,
+  params: [sceneId],
+});
+
+export const sqlSelectPropertyMeta = (productIds: number[]): SqlFragment => ({
+  sql: `SELECT product_id, identifier, name, specs
+        FROM iot_thing_model
+        WHERE kind = 'property' AND product_id IN (${productIds.map(() => '?').join(',')})
+        ORDER BY id ASC`,
+  params: productIds,
 });
 
 export const sqlSelectSceneById = (id: number): SqlFragment => ({

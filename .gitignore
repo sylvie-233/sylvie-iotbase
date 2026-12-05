@@ -9,3 +9,4 @@ coverage/
 logs/
 *.log
 .DS_Store
+todo.txt

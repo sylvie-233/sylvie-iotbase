@@ -103,6 +103,7 @@ export function SceneDetailPage() {
   const [drawPreview, setDrawPreview] = useState<{ x: number; y: number } | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [zoom, setZoom] = useState(1);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -256,8 +257,12 @@ export function SceneDetailPage() {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const move = (moveEvent: PointerEvent) => {
-      const x = clampPercent(((moveEvent.clientX - rect.left) / rect.width) * 100);
-      const y = clampPercent(((moveEvent.clientY - rect.top) / rect.height) * 100);
+      const x = clampPercent(
+        snapValue(((moveEvent.clientX - rect.left) / rect.width) * 100),
+      );
+      const y = clampPercent(
+        snapValue(((moveEvent.clientY - rect.top) / rect.height) * 100),
+      );
       setLayout((current) =>
         current.map((item) => (item.devicePk === devicePk ? { ...item, x, y } : item)),
       );
@@ -269,6 +274,29 @@ export function SceneDetailPage() {
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+  }
+
+  function snapValue(value: number): number {
+    return Math.round(value);
+  }
+
+  function snapPoint(
+    point: { x: number; y: number },
+    excludeWallId?: string,
+  ): { x: number; y: number } {
+    const target = { x: snapValue(point.x), y: snapValue(point.y) };
+    for (const wall of drawing.walls) {
+      if (wall.id === excludeWallId) continue;
+      for (const endpoint of [
+        { x: wall.x1, y: wall.y1 },
+        { x: wall.x2, y: wall.y2 },
+      ]) {
+        if (Math.hypot(endpoint.x - point.x, endpoint.y - point.y) <= 2) {
+          return { ...endpoint };
+        }
+      }
+    }
+    return target;
   }
 
   function canvasPoint(event: { clientX: number; clientY: number }): { x: number; y: number } {
@@ -283,15 +311,16 @@ export function SceneDetailPage() {
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     if (mode !== 'edit' || tool === 'select') return;
-    const start = canvasPoint(event);
+    const start = snapPoint(canvasPoint(event));
     setDrawStart(start);
     setDrawPreview(start);
     setSelectedDrawingId(null);
     setSelectedPk(null);
 
-    const move = (moveEvent: PointerEvent) => setDrawPreview(canvasPoint(moveEvent));
+    const move = (moveEvent: PointerEvent) =>
+      setDrawPreview(snapPoint(canvasPoint(moveEvent)));
     const up = (upEvent: PointerEvent) => {
-      const end = canvasPoint(upEvent);
+      const end = snapPoint(canvasPoint(upEvent));
       if (tool === 'wall') {
         if (Math.hypot(end.x - start.x, end.y - start.y) > 1) {
           setDrawing((current) => ({
@@ -363,6 +392,141 @@ export function SceneDetailPage() {
     }));
     setDrawingDirty(true);
     setSelectedDrawingId(null);
+  }
+
+  function startRoomDrag(
+    event: ReactPointerEvent<SVGGElement>,
+    room: { id: string; x: number; y: number; width: number; height: number },
+  ): void {
+    if (mode !== 'edit' || tool !== 'select') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedDrawingId(room.id);
+    setSelectedPk(null);
+    const start = canvasPoint(event);
+    const origin = { x: room.x, y: room.y };
+    const move = (moveEvent: PointerEvent) => {
+      const point = canvasPoint(moveEvent);
+      const x = Math.min(
+        Math.max(snapValue(origin.x + point.x - start.x), 0),
+        100 - room.width,
+      );
+      const y = Math.min(
+        Math.max(snapValue(origin.y + point.y - start.y), 0),
+        100 - room.height,
+      );
+      setDrawing((current) => ({
+        ...current,
+        rooms: current.rooms.map((item) =>
+          item.id === room.id ? { ...item, x, y } : item,
+        ),
+      }));
+      setDrawingDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  function startRoomResize(
+    event: ReactPointerEvent<SVGRectElement>,
+    room: { id: string; x: number; y: number; width: number; height: number },
+  ): void {
+    if (mode !== 'edit' || tool !== 'select') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const move = (moveEvent: PointerEvent) => {
+      const point = canvasPoint(moveEvent);
+      const width = Math.min(Math.max(snapValue(point.x) - room.x, 2), 100 - room.x);
+      const height = Math.min(Math.max(snapValue(point.y) - room.y, 2), 100 - room.y);
+      setDrawing((current) => ({
+        ...current,
+        rooms: current.rooms.map((item) =>
+          item.id === room.id ? { ...item, width, height } : item,
+        ),
+      }));
+      setDrawingDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  function startWallDrag(
+    event: ReactPointerEvent<SVGGElement>,
+    wall: { id: string; x1: number; y1: number; x2: number; y2: number },
+  ): void {
+    if (mode !== 'edit' || tool !== 'select') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedDrawingId(wall.id);
+    setSelectedPk(null);
+    const start = canvasPoint(event);
+    const origin = { x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 };
+    const move = (moveEvent: PointerEvent) => {
+      const point = canvasPoint(moveEvent);
+      const dx = snapValue(point.x - start.x);
+      const dy = snapValue(point.y - start.y);
+      const clampX = (value: number) => Math.min(Math.max(value, 0), 100);
+      const clampY = (value: number) => Math.min(Math.max(value, 0), 100);
+      setDrawing((current) => ({
+        ...current,
+        walls: current.walls.map((item) =>
+          item.id === wall.id
+            ? {
+                ...item,
+                x1: clampX(origin.x1 + dx),
+                y1: clampY(origin.y1 + dy),
+                x2: clampX(origin.x2 + dx),
+                y2: clampY(origin.y2 + dy),
+              }
+            : item,
+        ),
+      }));
+      setDrawingDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  function startWallEndpoint(
+    event: ReactPointerEvent<SVGCircleElement>,
+    wall: { id: string; x1: number; y1: number; x2: number; y2: number },
+    edge: 'start' | 'end',
+  ): void {
+    if (mode !== 'edit' || tool !== 'select') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const move = (moveEvent: PointerEvent) => {
+      const point = snapPoint(canvasPoint(moveEvent), wall.id);
+      setDrawing((current) => ({
+        ...current,
+        walls: current.walls.map((item) =>
+          item.id === wall.id
+            ? edge === 'start'
+              ? { ...item, x1: point.x, y1: point.y }
+              : { ...item, x2: point.x, y2: point.y }
+            : item,
+        ),
+      }));
+      setDrawingDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   }
 
   async function handleImageUpload(file: File | undefined): Promise<void> {
@@ -663,6 +827,29 @@ export function SceneDetailPage() {
                     )}
                   </div>
                 )}
+                <div className="flex items-center gap-1 text-slate-500">
+                  <button
+                    className="rounded-xs border border-mist-200 px-1.5 py-0.5 hover:border-mist-300"
+                    onClick={() => setZoom((current) => Math.max(0.5, current - 0.25))}
+                    aria-label="缩小画布"
+                  >
+                    −
+                  </button>
+                  <span className="data-num w-10 text-center">{Math.round(zoom * 100)}%</span>
+                  <button
+                    className="rounded-xs border border-mist-200 px-1.5 py-0.5 hover:border-mist-300"
+                    onClick={() => setZoom((current) => Math.min(2, current + 0.25))}
+                    aria-label="放大画布"
+                  >
+                    +
+                  </button>
+                  <button
+                    className="rounded-xs border border-mist-200 px-1.5 py-0.5 hover:border-mist-300"
+                    onClick={() => setZoom(1)}
+                  >
+                    适应
+                  </button>
+                </div>
               </div>
               <div className="flex items-center gap-2 text-[11px]">
                 {(['online', 'offline', 'inactive', 'disabled'] as DeviceStatus[]).map((status) => (
@@ -674,9 +861,10 @@ export function SceneDetailPage() {
               </div>
             </div>
             <div className="overflow-auto p-3">
+              <div style={{ width: `${zoom * 100}%` }}>
               <div
                 ref={canvasRef}
-                className="relative mx-auto w-full max-w-[1100px] select-none overflow-hidden rounded-xs border border-mist-200 bg-white"
+                className="relative w-full select-none overflow-hidden rounded-xs border border-mist-200 bg-white"
                 style={{
                   aspectRatio: `${background.width} / ${background.height}`,
                   backgroundImage:
@@ -720,6 +908,7 @@ export function SceneDetailPage() {
                         setSelectedPk(null);
                         setSelectedDrawingId(room.id);
                       }}
+                      onPointerDown={(event) => startRoomDrag(event, room)}
                     >
                       <rect
                         x={room.x}
@@ -740,6 +929,22 @@ export function SceneDetailPage() {
                       >
                         {room.label}
                       </text>
+                      {selectedDrawingId === room.id &&
+                        mode === 'edit' &&
+                        tool === 'select' && (
+                          <rect
+                            x={room.x + room.width - 1.8}
+                            y={room.y + room.height - 1.8}
+                            width={3.6}
+                            height={3.6}
+                            fill="#12918f"
+                            stroke="#ffffff"
+                            strokeWidth={0.6}
+                            vectorEffect="non-scaling-stroke"
+                            className="pointer-events-auto cursor-nwse-resize"
+                            onPointerDown={(event) => startRoomResize(event, room)}
+                          />
+                        )}
                     </g>
                   ))}
                   {drawing.walls.map((wall) => (
@@ -755,6 +960,7 @@ export function SceneDetailPage() {
                         setSelectedPk(null);
                         setSelectedDrawingId(wall.id);
                       }}
+                      onPointerDown={(event) => startWallDrag(event, wall)}
                     >
                       <line
                         x1={wall.x1}
@@ -775,6 +981,34 @@ export function SceneDetailPage() {
                         strokeLinecap="round"
                         vectorEffect="non-scaling-stroke"
                       />
+                      {selectedDrawingId === wall.id &&
+                        mode === 'edit' &&
+                        tool === 'select' && (
+                          <>
+                            <circle
+                              cx={wall.x1}
+                              cy={wall.y1}
+                              r={1.8}
+                              fill="#ffffff"
+                              stroke="#12918f"
+                              strokeWidth={0.7}
+                              vectorEffect="non-scaling-stroke"
+                              className="pointer-events-auto cursor-crosshair"
+                              onPointerDown={(event) => startWallEndpoint(event, wall, 'start')}
+                            />
+                            <circle
+                              cx={wall.x2}
+                              cy={wall.y2}
+                              r={1.8}
+                              fill="#ffffff"
+                              stroke="#12918f"
+                              strokeWidth={0.7}
+                              vectorEffect="non-scaling-stroke"
+                              className="pointer-events-auto cursor-crosshair"
+                              onPointerDown={(event) => startWallEndpoint(event, wall, 'end')}
+                            />
+                          </>
+                        )}
                     </g>
                   ))}
                   {drawStart && drawPreview && tool === 'wall' && (
@@ -853,6 +1087,7 @@ export function SceneDetailPage() {
                     </p>
                   </div>
                 )}
+              </div>
               </div>
             </div>
           </div>

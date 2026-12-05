@@ -105,6 +105,11 @@ pwsh ./manage.ps1 stack
 - **指令超时兜底**：超过 120 秒仍未应答的指令由后台补偿为 `timeout`，服务重启后也会自动补偿历史遗留指令。
 - **告警 Webhook**：在「系统配置」里填写 `alarm.webhook_url`（http/https），新告警产生时会 POST JSON 到该地址，可直接接钉钉/飞书/自建机器人网关。
 - **告警导出**：告警中心支持按当前筛选条件导出 CSV（带 BOM，Excel 直接打开，最多 5000 条）。
+- **设备事件历史**：设备详情「事件」标签页可按事件类型与 24h / 7d / 30d 窗口回溯物模型事件（级别、时间、参数 JSON），数据来自 TDengine `device_event`。
+- **遥测导出**：设备详情「遥测」面板支持导出当前区间原始遥测 CSV（带 BOM，最多 5000 条）。
+- **权限感知导航**：侧栏与命令面板按账号权限点隐藏入口；直接访问无权限 URL 显示 403 提示页。
+- **设备分组与批量操作**：按业务/区域/产线创建设备分组，列表支持分组筛选、勾选多台批量设置分组。
+- **设备导入导出**：设备列表支持 CSV 导入（ProductKey / 名称 / 标签 / 分组，逐行校验）与按当前筛选条件导出 CSV。
 - **控制台快捷键**：`Ctrl / ⌘ + K` 打开快速导航（页面跳转、模拟器入口），`Ctrl / ⌘ + B` 收起/展开侧栏；窄屏时侧栏自动变为抽屉。
 - **深链与可达性**：大盘指标可点击跳转（如 `/devices?status=online`）；弹窗自动聚焦、Tab 焦点循环、Esc 关闭；全局错误兜底页面。
 
@@ -131,6 +136,7 @@ node scripts/simulate-device.mjs <productKey> <deviceId> <deviceSecret>
 - [x] M6 告警规则与告警台账
 - [x] M7 监控大盘、系统配置与开放 API
 - [x] M8 Web 设备模拟器（Device Studio）
+- [x] M9 设备运营增强（设备分组 / 批量设置分组 / 设备 CSV 导入导出 / 事件历史与遥测导出）
 
 ## 开放 API
 
@@ -146,7 +152,7 @@ curl -X POST http://localhost:3000/api/auth/login \
 curl http://localhost:3000/api/devices -H "authorization: Bearer <token>"
 ```
 
-- OpenAPI JSON：`/api/openapi.json`，交互文档：`/api/docs`（Scalar，含全部 38 个接口与模型）。
+- OpenAPI JSON：`/api/openapi.json`，交互文档：`/api/docs`（Scalar，含全部接口与模型）。
 - 统一响应 `{ code, message, data }`，分页 `{ list, total, page, pageSize, totalPages }`。
 - 外部系统可创建独立账号与角色（仅授予所需权限点），通过同一登录接口换取 Token。
 - 设备侧接入不走 REST，而是 MQTT 一机一密 + HTTP 认证回调（见 `scripts/emqx/emqx.conf`）。

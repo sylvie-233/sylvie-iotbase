@@ -163,12 +163,14 @@ async function resolveDevice(
   return device;
 }
 
-async function touchDevice(device: DeviceItem): Promise<void> {
+/** 更新最后活跃；若设备此前不处于在线状态则标记上线并返回 true */
+async function touchDevice(device: DeviceItem): Promise<boolean> {
   if (device.status === 'online') {
     await deviceService.updateLastSeen(device.deviceId);
-  } else {
-    await deviceService.markOnline(device.deviceId, null);
+    return false;
   }
+  await deviceService.markOnline(device.deviceId, null);
+  return true;
 }
 
 async function handleProperty(input: {
@@ -210,7 +212,9 @@ async function handleProperty(input: {
 
   try {
     await deviceService.mergeReported(device.id, message.params);
-    await touchDevice(device);
+    if (await touchDevice(device)) {
+      events.emit(PlatformEvents.DEVICE_ONLINE, device);
+    }
     await metricsService.recordMessage(device.id);
   } catch (error) {
     log.warn({ err: error, deviceId: device.deviceId }, '更新设备影子失败');
@@ -253,8 +257,7 @@ async function handleDeviceEvent(input: {
 
   await touchDevice(device);
   await metricsService.recordMessage(device.id);
-  events.emit(PlatformEvents.DEVICE_EVENT, {
-    device,
+  events.emit(PlatformEvents.DEVICE_EVENT, {    device,
     eventId: message.identifier,
     params,
     level,

@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { DeviceFormModal } from '@/components/device/DeviceFormModal';
 import { TelemetryPanel } from '@/components/device/TelemetryPanel';
+import { CommandPanel } from '@/components/device/CommandPanel';
 import {
   DeviceCredentialModal,
   copyText,
@@ -273,6 +274,7 @@ export function DeviceDetailPage() {
           </section>
 
           <TelemetryPanel device={device} />
+          <CommandPanel device={device} />
         </div>
 
         <aside className="space-y-4">

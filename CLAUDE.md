@@ -102,6 +102,15 @@ pnpm dev                      # api:3000 · console:3001
 - 时序 SQL 全部经纯函数构建（`buildSchemaStatements` / `buildTelemetryInsertStatements` / `buildEventInsertStatement` / `buildSeriesSql`），便于单测与真实 TDengine 校验；修改列名时同步查询映射。
 - 设备模拟器：`apps/api/scripts/simulate-device.mjs <productKey> <deviceId> <secret> [broker]`，上报属性并响应 property/set、service call。
 
+## 指令下发与影子同步
+
+- 指令日志 `iot_command_log`：`command_type=service|property_set`，请求号 `request_id` 唯一，状态机 `pending → sent → success/failed/timeout`（15 秒无应答判超时）。
+- 服务调用：校验物模型服务存在、设备在线 → 下发 `thing/service/{serviceId}/call`（payload 含 `id`），设备应答 `.../reply` 后由事件总线更新日志；`code=0/200` 视为成功。
+- 属性设置：合并影子 `desired` 后，设备在线则下发 `thing/property/set` 并记录日志；离线仅保存期望值。
+- 设备上线（MQTT 连接事件或首次上行）时自动同步影子期望值：`desired` 非空则下发 property/set，日志 `created_by` 为空。
+- 属性设置应答成功且 data 为对象时，合并进影子 `reported`。
+- 控制台设备详情「指令调试」面板按物模型输入参数动态生成表单，记录每 3 秒刷新。
+
 ## Git 工作流
 
 直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

@@ -173,6 +173,23 @@ export const latestTelemetrySchema = apiResponseSchema(
   }),
 );
 
+export const commandLogSchema = z.object({
+  id: z.number(),
+  devicePk: z.number(),
+  deviceId: z.string(),
+  productKey: z.string(),
+  commandType: z.enum(['service', 'property_set']),
+  identifier: z.string(),
+  requestId: z.string(),
+  payload: z.record(z.unknown()).nullable(),
+  status: z.enum(['pending', 'sent', 'success', 'failed', 'timeout']),
+  result: z.any(),
+  error: z.string().nullable(),
+  sentAt: z.string().nullable(),
+  repliedAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(
     z.object({

@@ -10,6 +10,7 @@ import { requestLoggerMiddleware } from './middleware/request-logger.js';
 import { startMqttIngest, stopMqttIngest } from './mqtt/ingest.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
+import { registerCommandRoutes } from './routes/command.routes.js';
 import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -36,6 +37,7 @@ async function main(): Promise<void> {
   registerAuditRoutes(app);
   registerProductRoutes(app);
   registerDeviceRoutes(app);
+  registerCommandRoutes(app);
   registerTelemetryRoutes(app);
 
   app.onError(errorHandler);

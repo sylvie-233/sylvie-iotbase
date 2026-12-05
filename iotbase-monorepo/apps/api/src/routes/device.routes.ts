@@ -19,6 +19,7 @@ import {
   paginatedSchema,
 } from '../schemas/models.js';
 import { deviceService } from '../services/device.service.js';
+import { commandService } from '../services/command.service.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
 
 const listRoute = createRoute({
@@ -282,9 +283,14 @@ export function registerDeviceRoutes(app: App): void {
   });
 
   app.openapi(desiredRoute, async (c) => {
+    const operator = c.get('user');
     const { id } = c.req.valid('param');
     const { desired } = c.req.valid('json');
-    const shadow = await deviceService.setDesired(Number(id), desired);
-    return c.json(okBody(shadow, '期望值已更新'), 200);
+    const result = await commandService.setPropertyDesired(
+      Number(id),
+      desired,
+      operator.id,
+    );
+    return c.json(okBody(result.shadow, '期望值已更新'), 200);
   });
 }

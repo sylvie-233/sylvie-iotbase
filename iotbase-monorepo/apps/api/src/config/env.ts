@@ -66,4 +66,9 @@ export const env = {
     shareGroup: process.env.MQTT_SHARE_GROUP ?? 'iotbase',
     clientId: process.env.MQTT_CLIENT_ID ?? `iotbase-api-${process.pid}`,
   },
+
+  emqx: {
+    /** EMQX 回调鉴权头，与 emqx.conf 中 x-emqx-token 保持一致 */
+    callbackToken: process.env.EMQX_CALLBACK_TOKEN ?? 'iotbase-callback',
+  },
 } as const;

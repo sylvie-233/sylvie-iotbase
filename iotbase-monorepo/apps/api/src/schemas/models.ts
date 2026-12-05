@@ -140,6 +140,39 @@ export const deviceShadowSchema = z.object({
   updatedAt: z.string().nullable(),
 });
 
+export const telemetryPointSchema = z.object({
+  ts: z.string(),
+  value: z.number().nullable(),
+  strValue: z.string().nullable().optional(),
+});
+
+export const telemetrySeriesSchema = apiResponseSchema(
+  z.object({
+    deviceId: z.string(),
+    identifier: z.string(),
+    name: z.string(),
+    dataType: z.string(),
+    unit: z.string().nullable(),
+    points: z.array(telemetryPointSchema),
+  }),
+);
+
+export const latestTelemetrySchema = apiResponseSchema(
+  z.object({
+    items: z.array(
+      z.object({
+        identifier: z.string(),
+        name: z.string(),
+        dataType: z.string(),
+        unit: z.string().nullable(),
+        value: z.any(),
+        ts: z.string().nullable(),
+      }),
+    ),
+    updatedAt: z.string().nullable(),
+  }),
+);
+
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(
     z.object({

@@ -69,15 +69,23 @@ export class TsdbClient {
   }
 
   private async request(sql: string): Promise<TsdbRawResult> {
-    const response = await fetch(`${this.baseUrl}/rest/sql`, {
-      method: 'POST',
-      headers: {
-        Authorization: this.authHeader,
-        'Content-Type': 'text/plain',
-      },
-      body: sql,
-      signal: AbortSignal.timeout(15_000),
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/rest/sql`, {
+        method: 'POST',
+        headers: {
+          Authorization: this.authHeader,
+          'Content-Type': 'text/plain',
+        },
+        body: sql,
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      throw new TsdbError(
+        `TDengine 连接失败：${error instanceof Error ? error.message : String(error)}`,
+        -1,
+      );
+    }
     const text = await response.text();
     let parsed: TsdbRawResult;
     try {

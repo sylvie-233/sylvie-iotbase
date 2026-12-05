@@ -9,7 +9,6 @@ import {
   KeyRound,
   PencilLine,
   Power,
-  Radio,
 } from 'lucide-react';
 import type { DeviceCredential, DeviceItem, DeviceShadow, Paginated, ProductDetail } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
@@ -19,6 +18,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/Toast';
 import { DeviceFormModal } from '@/components/device/DeviceFormModal';
+import { TelemetryPanel } from '@/components/device/TelemetryPanel';
 import {
   DeviceCredentialModal,
   copyText,
@@ -272,20 +272,7 @@ export function DeviceDetailPage() {
             </div>
           </section>
 
-          <section className="panel">
-            <div className="panel-head">
-              <div className="panel-title">最新遥测</div>
-              <span className="flex items-center gap-1 text-[11px] text-slate-400">
-                <Radio size={12} />
-                等待 MQTT 上报
-              </span>
-            </div>
-            <EmptyState
-              icon={<Radio size={16} />}
-              title="暂无遥测数据"
-              description="设备通过 MQTT 上报属性后，这里会展示最新值并写入 TDengine 时序库。"
-            />
-          </section>
+          <TelemetryPanel device={device} />
         </div>
 
         <aside className="space-y-4">

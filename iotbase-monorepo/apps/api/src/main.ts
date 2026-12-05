@@ -7,13 +7,17 @@ import { auditMiddleware } from './middleware/audit.js';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestLoggerMiddleware } from './middleware/request-logger.js';
+import { startMqttIngest, stopMqttIngest } from './mqtt/ingest.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerDeviceRoutes } from './routes/device.routes.js';
+import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerProductRoutes } from './routes/product.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
+import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
+import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
 
 async function main(): Promise<void> {
@@ -24,6 +28,7 @@ async function main(): Promise<void> {
   app.use('/api/*', auditMiddleware);
   app.use('/api/*', authenticate);
 
+  registerEmqxRoutes(app);
   registerHealthRoutes(app);
   registerAuthRoutes(app);
   registerUserRoutes(app);
@@ -31,6 +36,7 @@ async function main(): Promise<void> {
   registerAuditRoutes(app);
   registerProductRoutes(app);
   registerDeviceRoutes(app);
+  registerTelemetryRoutes(app);
 
   app.onError(errorHandler);
   app.notFound(notFoundHandler);
@@ -40,9 +46,15 @@ async function main(): Promise<void> {
     logger.info(`接口文档：http://localhost:${info.port}/api/docs`);
   });
 
+  void (async () => {
+    await ensureTsdbSchema();
+    await startMqttIngest();
+  })();
+
   const shutdown = async (signal: string) => {
     logger.info(`收到 ${signal}，正在关闭服务...`);
     server.close();
+    await stopMqttIngest();
     await Promise.allSettled([cache.close(), db.close()]);
     process.exit(0);
   };

@@ -1,0 +1,418 @@
+import {
+  MqttService,
+  parseClientEvent,
+  parseThingTopic,
+  shared,
+  SYS_CLIENT_CONNECTED,
+  SYS_CLIENT_DISCONNECTED,
+  UPLINK_FILTER,
+} from '@iotbase/mqtt';
+import type { DeviceItem, ThingModel } from '@iotbase/types';
+import { cache } from '../clients.js';
+import { env } from '../config/env.js';
+import {
+  events,
+  PlatformEvents,
+  type DeviceEventPayload,
+  type PropertyReportedPayload,
+  type ServiceReplyPayload,
+  type SetReplyPayload,
+} from '../events/bus.js';
+import { deviceService } from '../services/device.service.js';
+import { metricsService } from '../services/metrics.service.js';
+import { productService } from '../services/product.service.js';
+import { insertEvent, insertTelemetryBatch } from '../tsdb/telemetry.js';
+import { moduleLogger } from '../utils/logger.js';
+
+const log = moduleLogger('mqtt-ingest');
+
+export type ParsedUplinkKind =
+  | 'property'
+  | 'event'
+  | 'service_reply'
+  | 'set_reply'
+  | 'ignored';
+
+export interface ParsedUplinkMessage {
+  kind: ParsedUplinkKind;
+  identifier?: string;
+  params?: Record<string, unknown>;
+  ts: number;
+  requestId: string | null;
+  code: number;
+  data: unknown;
+}
+
+function parseBody(payload: Buffer): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(payload.toString());
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function extractParams(envelope: Record<string, unknown>): Record<string, unknown> {
+  const params = envelope.params;
+  if (params && typeof params === 'object' && !Array.isArray(params)) {
+    return params as Record<string, unknown>;
+  }
+  const meta = new Set(['id', 'method', 'version', 'ts', 'params']);
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(envelope)) {
+    if (!meta.has(key)) result[key] = value;
+  }
+  return result;
+}
+
+function extractTs(envelope: Record<string, unknown>, fallback: number): number {
+  const raw = envelope.ts ?? envelope.timestamp;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw < 1e12 ? Math.round(raw * 1000) : Math.round(raw);
+  }
+  if (typeof raw === 'string') {
+    const parsed = new Date(raw).getTime();
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
+
+/** 解析上行 Topic 与报文，纯函数便于单测 */
+export function parseUplinkMessage(
+  topic: string,
+  payload: Buffer,
+  now: number = Date.now(),
+): ParsedUplinkMessage | null {
+  const parsed = parseThingTopic(topic);
+  if (!parsed) return null;
+  const body = parseBody(payload);
+  if (!body) return null;
+
+  const ts = extractTs(body, now);
+  const requestId = typeof body.id === 'string' ? body.id : null;
+  const code = typeof body.code === 'number' ? body.code : 0;
+
+  if (parsed.kind === 'property') {
+    if (parsed.action === 'post' && !parsed.reply) {
+      return { kind: 'property', params: extractParams(body), ts, requestId, code, data: null };
+    }
+    if (parsed.action === 'set_reply') {
+      return {
+        kind: 'set_reply',
+        ts,
+        requestId,
+        code,
+        data: body.data ?? extractParams(body),
+      };
+    }
+    return { kind: 'ignored', ts, requestId, code, data: null };
+  }
+
+  if (parsed.kind === 'event') {
+    if (parsed.action.endsWith('/post')) {
+      const eventId = parsed.action.slice(0, -'/post'.length);
+      return {
+        kind: 'event',
+        identifier: eventId,
+        params: extractParams(body),
+        ts,
+        requestId,
+        code,
+        data: null,
+      };
+    }
+    return { kind: 'ignored', ts, requestId, code, data: null };
+  }
+
+  if (parsed.kind === 'service' && parsed.reply) {
+    return {
+      kind: 'service_reply',
+      identifier: parsed.action,
+      ts,
+      requestId,
+      code,
+      data: body.data ?? null,
+    };
+  }
+
+  return { kind: 'ignored', ts, requestId, code, data: null };
+}
+
+function inferDataType(value: unknown): string {
+  if (typeof value === 'number') return Number.isInteger(value) ? 'int' : 'double';
+  if (typeof value === 'boolean') return 'bool';
+  if (typeof value === 'object' && value !== null) return 'struct';
+  return 'text';
+}
+
+async function loadThingModel(productId: number): Promise<ThingModel> {
+  return cache.remember(`product:model:${productId}`, 60, () =>
+    productService.getThingModel(productId),
+  );
+}
+
+async function resolveDevice(
+  productKey: string,
+  deviceId: string,
+): Promise<DeviceItem | null> {
+  const device = await deviceService.getByDeviceId(deviceId);
+  if (!device || device.status === 'disabled' || device.productKey !== productKey) {
+    return null;
+  }
+  return device;
+}
+
+async function touchDevice(device: DeviceItem): Promise<void> {
+  if (device.status === 'online') {
+    await deviceService.updateLastSeen(device.deviceId);
+  } else {
+    await deviceService.markOnline(device.deviceId, null);
+  }
+}
+
+async function handleProperty(input: {
+  productKey: string;
+  deviceId: string;
+  message: ParsedUplinkMessage;
+}): Promise<void> {
+  const { message } = input;
+  if (!message.params) return;
+  const device = await resolveDevice(input.productKey, input.deviceId);
+  if (!device) {
+    log.warn({ deviceId: input.deviceId }, '忽略未知或已停用设备的上报');
+    return;
+  }
+
+  const model = await loadThingModel(device.productId);
+  const propertyMap = new Map(model.properties.map((item) => [item.identifier, item]));
+
+  const entries = Object.entries(message.params).filter(
+    ([, value]) => value !== undefined && value !== null,
+  );
+  const items = entries.map(([identifier, value]) => ({
+    deviceId: device.deviceId,
+    productKey: device.productKey,
+    identifier,
+    dataType: propertyMap.get(identifier)?.dataType ?? inferDataType(value),
+    ts: message.ts,
+    rawValue: value,
+  }));
+
+  try {
+    const written = await insertTelemetryBatch(items);
+    if (written > 0) {
+      log.debug({ deviceId: device.deviceId, written }, '遥测写入完成');
+    }
+  } catch (error) {
+    log.warn({ err: error, deviceId: device.deviceId }, '遥测写入 TDengine 失败');
+  }
+
+  try {
+    await deviceService.mergeReported(device.id, message.params);
+    await touchDevice(device);
+    await metricsService.recordMessage(device.id);
+  } catch (error) {
+    log.warn({ err: error, deviceId: device.deviceId }, '更新设备影子失败');
+  }
+
+  events.emit(PlatformEvents.PROPERTY_REPORTED, {
+    device,
+    params: message.params,
+    ts: message.ts,
+  } satisfies PropertyReportedPayload);
+}
+
+async function handleDeviceEvent(input: {
+  productKey: string;
+  deviceId: string;
+  message: ParsedUplinkMessage;
+}): Promise<void> {
+  const { message } = input;
+  if (!message.identifier) return;
+  const device = await resolveDevice(input.productKey, input.deviceId);
+  if (!device) return;
+
+  const model = await loadThingModel(device.productId);
+  const definition = model.events.find((item) => item.identifier === message.identifier);
+  const level = definition?.eventLevel ?? 'info';
+  const params = message.params ?? {};
+
+  try {
+    await insertEvent({
+      deviceId: device.deviceId,
+      productKey: device.productKey,
+      eventId: message.identifier,
+      level,
+      ts: message.ts,
+      payload: params,
+    });
+  } catch (error) {
+    log.warn({ err: error, deviceId: device.deviceId }, '事件写入 TDengine 失败');
+  }
+
+  await touchDevice(device);
+  await metricsService.recordMessage(device.id);
+  events.emit(PlatformEvents.DEVICE_EVENT, {
+    device,
+    eventId: message.identifier,
+    params,
+    level,
+    ts: message.ts,
+  } satisfies DeviceEventPayload);
+}
+
+async function dispatchMessage(topic: string, payload: Buffer): Promise<void> {
+  try {
+    if (topic.startsWith('$SYS/')) {
+      await handleSysEvent(topic, payload);
+      return;
+    }
+    const parsed = parseThingTopic(topic);
+    if (!parsed) return;
+    const message = parseUplinkMessage(topic, payload);
+    if (!message || message.kind === 'ignored') return;
+
+    if (message.kind === 'property') {
+      await handleProperty({
+        productKey: parsed.productKey,
+        deviceId: parsed.deviceId,
+        message,
+      });
+      return;
+    }
+    if (message.kind === 'event') {
+      await handleDeviceEvent({
+        productKey: parsed.productKey,
+        deviceId: parsed.deviceId,
+        message,
+      });
+      return;
+    }
+    if (message.kind === 'service_reply') {
+      const device = await resolveDevice(parsed.productKey, parsed.deviceId);
+      if (device) {
+        await touchDevice(device);
+        events.emit(PlatformEvents.SERVICE_REPLY, {
+          device,
+          serviceId: message.identifier ?? '',
+          requestId: message.requestId,
+          code: message.code,
+          data: message.data,
+        } satisfies ServiceReplyPayload);
+      }
+      return;
+    }
+    if (message.kind === 'set_reply') {
+      const device = await resolveDevice(parsed.productKey, parsed.deviceId);
+      if (device) {
+        await touchDevice(device);
+        events.emit(PlatformEvents.SET_REPLY, {
+          device,
+          requestId: message.requestId,
+          code: message.code,
+          data: message.data,
+        } satisfies SetReplyPayload);
+      }
+    }
+  } catch (error) {
+    log.warn({ err: error, topic }, '处理上行消息失败');
+  }
+}
+
+async function handleSysEvent(topic: string, payload: Buffer): Promise<void> {
+  const event = parseClientEvent(topic, payload);
+  if (!event) return;
+  const device = await deviceService.getByDeviceId(event.clientId);
+  if (!device) return;
+
+  try {
+    if (topic.includes('/connected')) {
+      await deviceService.markOnline(device.deviceId, null);
+      events.emit(PlatformEvents.DEVICE_ONLINE, device);
+      log.info({ deviceId: device.deviceId }, '设备上线');
+    } else if (topic.includes('/disconnected')) {
+      await deviceService.markOffline(device.deviceId);
+      events.emit(PlatformEvents.DEVICE_OFFLINE, device);
+      log.info({ deviceId: device.deviceId, reason: event.reason }, '设备离线');
+    }
+  } catch (error) {
+    log.warn({ err: error, deviceId: device.deviceId }, '处理设备上下线事件失败');
+  }
+}
+
+let service: MqttService | null = null;
+let connected = false;
+let subscribePromise: Promise<void> | null = null;
+
+export function isMqttIngestConnected(): boolean {
+  return connected;
+}
+
+/** 下行消息发布（服务调用 / 属性设置等），要求 API 的 MQTT 连接在线 */
+export async function publishDownlink(topic: string, payload: object | string): Promise<void> {
+  const current = service;
+  if (!current || !current.isConnected()) {
+    throw new Error('MQTT 未连接，无法下发指令');
+  }
+  await current.publish(topic, payload, { qos: 1 });
+}
+
+async function subscribeAll(mqtt: MqttService): Promise<void> {
+  const uplinkFilter = env.mqtt.shareGroup
+    ? shared(env.mqtt.shareGroup, UPLINK_FILTER)
+    : UPLINK_FILTER;
+  await mqtt.subscribe(uplinkFilter, dispatchMessage, 1);
+  await mqtt.subscribe([SYS_CLIENT_CONNECTED, SYS_CLIENT_DISCONNECTED], dispatchMessage, 0);
+  log.info(
+    { filter: uplinkFilter, group: env.mqtt.shareGroup || '(non-shared)' },
+    'MQTT 上行订阅已就绪',
+  );
+}
+
+export async function startMqttIngest(): Promise<void> {
+  if (!env.mqtt.enabled) {
+    log.info('MQTT 接入未启用（MQTT_ENABLED=false）');
+    return;
+  }
+
+  const mqtt = new MqttService({
+    url: env.mqtt.url,
+    username: env.mqtt.username,
+    password: env.mqtt.password,
+    clientId: env.mqtt.clientId,
+    clean: true,
+  });
+  service = mqtt;
+
+  mqtt.raw.on('connect', () => {
+    connected = true;
+    subscribePromise = subscribeAll(mqtt).catch((error) => {
+      log.warn({ err: error }, 'MQTT 订阅失败，稍后重连时重试');
+    });
+  });
+  mqtt.raw.on('close', () => {
+    connected = false;
+  });
+  mqtt.raw.on('error', (error) => {
+    log.warn({ err: error }, 'MQTT 连接错误');
+  });
+
+  mqtt.onMessage(dispatchMessage);
+
+  try {
+    await mqtt.connect();
+    await (subscribePromise ?? Promise.resolve());
+    log.info({ url: env.mqtt.url }, 'MQTT 接入已连接');
+  } catch (error) {
+    log.warn({ err: error }, 'MQTT 接入连接失败，设备消息暂不可用');
+  }
+}
+
+export async function stopMqttIngest(): Promise<void> {
+  if (!service) return;
+  const current = service;
+  service = null;
+  connected = false;
+  await current.close().catch(() => undefined);
+}

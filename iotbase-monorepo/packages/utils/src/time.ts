@@ -25,6 +25,27 @@ export function nowDateTime(): string {
   return formatDateTime(new Date());
 }
 
+const dateTimeMsFormatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+  fractionalSecondDigits: 3,
+});
+
+/** 格式化为北京时间 `YYYY-MM-DD HH:mm:ss.SSS`（TDengine 毫秒精度） */
+export function formatDateTimeMs(input: Date | number | string = new Date()): string {
+  const date = input instanceof Date ? input : new Date(input);
+  const parts = Object.fromEntries(
+    dateTimeMsFormatter.formatToParts(date).map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}.${parts.fractionalSecond ?? '000'}`;
+}
+
 /** 解析为毫秒时间戳；非法返回 null */
 export function parseTimestamp(input: string | number | Date | undefined | null): number | null {
   if (input === undefined || input === null || input === '') return null;

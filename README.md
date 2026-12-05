@@ -64,13 +64,25 @@ API 文档：<http://localhost:3000/api/docs>；EMQX Dashboard：<http://localho
 
 默认管理员账号：`admin / Admin@123456`（首次登录后请在用户菜单中修改密码）。
 
+## 设备联调
+
+在控制台「设备管理」注册设备后，可在本地用模拟器验证 MQTT 接入与时序链路（需先 `pwsh ./manage.ps1 up` 启动 EMQX）：
+
+```bash
+cd iotbase-monorepo/apps/api
+node scripts/simulate-device.mjs <productKey> <deviceId> <deviceSecret>
+# 默认连接 mqtt://localhost:1883，每 5 秒上报 temperature / humidity，并响应属性设置与服务调用
+```
+
+设备在线状态、影子 `reported` 与最新遥测会随上报实时更新；历史曲线在设备详情的「最新遥测」面板中按 1h / 6h / 24h 聚合展示（写入 TDengine）。
+
 ## 模块进度
 
 - [x] M0 工程骨架与中间件编排
 - [x] M1 认证与 RBAC（用户 / 角色 / 权限点 / 审计）
 - [x] M2 物模型与产品
 - [x] M3 设备管理与设备影子
-- [ ] M4 MQTT 接入与时序数据
+- [x] M4 MQTT 接入与时序数据
 - [ ] M5 指令下发与影子同步
 - [ ] M6 告警规则与告警台账
 - [ ] M7 监控大盘与开放 API

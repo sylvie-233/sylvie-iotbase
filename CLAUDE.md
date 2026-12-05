@@ -93,6 +93,15 @@ pnpm dev                      # api:3000 · console:3001
 - 产品列表的 `deviceCount` 来自 `iot_device` 子查询，新增设备后需 `mutate` 产品数据。
 - 批量注册最多 50 台，命名规则 `前缀-01`；返回的凭证数组可复制为 CSV。
 
+## MQTT 接入与时序数据
+
+- EMQX 回调接口在 `/internal/emqx/auth` 与 `/internal/emqx/acl`（不走 JWT），校验 `x-emqx-token`（`EMQX_CALLBACK_TOKEN`，与 emqx.conf 一致）。服务账号 `MQTT_USERNAME/MQTT_PASSWORD` 认证为超管并放行全部主题；设备只允许 `iot/{productKey}/{deviceId}/thing/*`。
+- 上行订阅默认使用共享订阅 `$share/{MQTT_SHARE_GROUP}/iot/+/+/thing/#`；不支持共享订阅的 broker（如 aedes）设 `MQTT_SHARE_GROUP=` 为空即可退化为普通订阅。
+- 上行处理在 `mqtt/ingest.ts`：属性上报写 TDengine + 合并影子 reported + 维护在线状态 / 最后活跃 / 消息计数；事件上报写 `device_event`；服务应答与属性设置应答通过 `events` 总线上抛（M5 命令模块订阅）。下行发布用 `publishDownlink()`，要求 API 的 MQTT 连接在线。
+- TDengine 结构：库 `TDENGINE_DB`（默认 iotbase），超级表 `telemetry(ts, val, str_value)` 与 `device_event(ts, payload)`；`value` 是保留字，数值列统一叫 `val`。子表命名 `t_{deviceId}_{identifier}` / `e_{deviceId}_{eventId}`（经 safeIdentifier 清洗）。
+- 时序 SQL 全部经纯函数构建（`buildSchemaStatements` / `buildTelemetryInsertStatements` / `buildEventInsertStatement` / `buildSeriesSql`），便于单测与真实 TDengine 校验；修改列名时同步查询映射。
+- 设备模拟器：`apps/api/scripts/simulate-device.mjs <productKey> <deviceId> <secret> [broker]`，上报属性并响应 property/set、service call。
+
 ## Git 工作流
 
 直接在 `main` 分支提交。提交信息使用中文，`feat:` / `fix:` / `chore:` / `docs:` 前缀。按功能模块分阶段提交，不要攒成一次性大提交。

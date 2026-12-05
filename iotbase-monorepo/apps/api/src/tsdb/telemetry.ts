@@ -1,0 +1,235 @@
+import { TsdbError, tsdbIdent, tsdbString } from '@iotbase/tsdb';
+import type { TelemetryAggregate, TelemetryPoint, TelemetrySeries } from '@iotbase/types';
+import { formatDateTimeMs, safeIdentifier } from '@iotbase/utils';
+import { env } from '../config/env.js';
+import { tsdb } from '../clients.js';
+import { moduleLogger } from '../utils/logger.js';
+
+const log = moduleLogger('tsdb');
+
+const DB = () => tsdbIdent(env.tsdb.database);
+
+export function telemetryTableName(deviceId: string, identifier: string): string {
+  return `t_${safeIdentifier(deviceId, 24)}_${safeIdentifier(identifier, 40)}`.toLowerCase();
+}
+
+export function eventTableName(deviceId: string, eventId: string): string {
+  return `e_${safeIdentifier(deviceId, 24)}_${safeIdentifier(eventId, 40)}`.toLowerCase();
+}
+
+export interface CoercedValue {
+  value: number | null;
+  strValue: string | null;
+  dataType: string;
+}
+
+/** 按物模型数据类型归一化数值，返回 (数值列, 字符串列) */
+export function coerceTelemetryValue(dataType: string, raw: unknown): CoercedValue | null {
+  switch (dataType) {
+    case 'int': {
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return null;
+      return { value: Math.trunc(value), strValue: null, dataType: 'int' };
+    }
+    case 'float':
+    case 'double': {
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return null;
+      return { value, strValue: null, dataType: 'double' };
+    }
+    case 'bool': {
+      if (raw === true || raw === 1 || raw === '1' || raw === 'true') {
+        return { value: 1, strValue: null, dataType: 'bool' };
+      }
+      if (raw === false || raw === 0 || raw === '0' || raw === 'false') {
+        return { value: 0, strValue: null, dataType: 'bool' };
+      }
+      return null;
+    }
+    case 'date': {
+      const value = typeof raw === 'number' ? raw : new Date(String(raw)).getTime();
+      if (!Number.isFinite(value)) return null;
+      return { value: null, strValue: formatDateTimeMs(value), dataType: 'date' };
+    }
+    case 'struct':
+    case 'array': {
+      return {
+        value: null,
+        strValue: JSON.stringify(raw).slice(0, 512),
+        dataType,
+      };
+    }
+    default: {
+      return {
+        value: null,
+        strValue: String(raw).slice(0, 256),
+        dataType: 'text',
+      };
+    }
+  }
+}
+
+export interface TelemetryWriteItem {
+  deviceId: string;
+  productKey: string;
+  identifier: string;
+  dataType: string;
+  ts: number;
+  rawValue: unknown;
+}
+
+function normalizeTs(ts: number): string {
+  const now = Date.now();
+  // 容忍设备时钟偏差：超过 ±7 天的时间戳以服务端时间为准
+  const value = Math.abs(ts - now) > 7 * 24 * 3600 * 1000 ? now : ts;
+  return formatDateTimeMs(value);
+}
+
+/** 批量写入遥测（同一上报的多属性合并为一条 INSERT） */
+export function buildTelemetryInsertStatements(items: TelemetryWriteItem[]): {
+  statements: string[];
+  written: number;
+} {
+  const clauses: string[] = [];
+  let written = 0;
+  for (const item of items) {
+    const coerced = coerceTelemetryValue(item.dataType, item.rawValue);
+    if (!coerced) continue;
+    const table = telemetryTableName(item.deviceId, item.identifier);
+    const value = coerced.value === null ? 'NULL' : String(coerced.value);
+    const strValue = coerced.strValue === null ? 'NULL' : tsdbString(coerced.strValue);
+    clauses.push(
+      `${DB()}.${table} USING ${DB()}.telemetry TAGS (${tsdbString(item.deviceId)}, ${tsdbString(
+        item.productKey,
+      )}, ${tsdbString(item.identifier)}, ${tsdbString(coerced.dataType)}) VALUES (${tsdbString(
+        normalizeTs(item.ts),
+      )}, ${value}, ${strValue})`,
+    );
+    written++;
+  }
+
+  const statements: string[] = [];
+  for (let index = 0; index < clauses.length; index += 100) {
+    statements.push(`INSERT INTO ${clauses.slice(index, index + 100).join(' ')}`);
+  }
+  return { statements, written };
+}
+
+/** 写入遥测并返回成功解析的条数 */
+export async function insertTelemetryBatch(items: TelemetryWriteItem[]): Promise<number> {
+  const { statements, written } = buildTelemetryInsertStatements(items);
+  for (const statement of statements) {
+    await tsdb.exec(statement);
+  }
+  return written;
+}
+
+export interface EventWriteItem {
+  deviceId: string;
+  productKey: string;
+  eventId: string;
+  level: string;
+  ts: number;
+  payload: unknown;
+}
+
+export function buildEventInsertStatement(item: EventWriteItem): string {
+  const table = eventTableName(item.deviceId, item.eventId);
+  const payload = JSON.stringify(item.payload).slice(0, 2048);
+  return `INSERT INTO ${DB()}.${table} USING ${DB()}.device_event TAGS (${tsdbString(
+    item.deviceId,
+  )}, ${tsdbString(item.productKey)}, ${tsdbString(item.eventId)}, ${tsdbString(
+    item.level,
+  )}) VALUES (${tsdbString(normalizeTs(item.ts))}, ${tsdbString(payload)})`;
+}
+
+export async function insertEvent(item: EventWriteItem): Promise<void> {
+  await tsdb.exec(buildEventInsertStatement(item));
+}
+
+export function buildSchemaStatements(): string[] {
+  return [
+    `CREATE DATABASE IF NOT EXISTS ${DB()} KEEP ${env.tsdb.keepDays} DURATION 10 BUFFER 16`,
+    `CREATE STABLE IF NOT EXISTS ${DB()}.telemetry (ts TIMESTAMP, val DOUBLE, str_value NCHAR(256)) TAGS (device_id NCHAR(32), product_key NCHAR(32), identifier NCHAR(64), data_type NCHAR(16))`,
+    `CREATE STABLE IF NOT EXISTS ${DB()}.device_event (ts TIMESTAMP, payload NCHAR(2048)) TAGS (device_id NCHAR(32), product_key NCHAR(32), event_id NCHAR(64), level NCHAR(16))`,
+  ];
+}
+
+export async function ensureTsdbSchema(): Promise<boolean> {
+  try {
+    for (const statement of buildSchemaStatements()) {
+      await tsdb.exec(statement);
+    }
+    log.info('TDengine 时序库结构已就绪');
+    return true;
+  } catch (error) {
+    log.warn({ err: error }, 'TDengine 初始化失败，时序功能暂不可用');
+    return false;
+  }
+}
+
+const AGGREGATES = new Set<TelemetryAggregate>(['avg', 'max', 'min', 'first', 'last', 'sum']);
+const INTERVAL_RE = /^\d{1,4}(s|m|h|d)$/;
+const NUMERIC_TYPES = new Set(['int', 'float', 'double', 'bool']);
+
+export interface SeriesQuery {
+  deviceId: string;
+  productKey: string;
+  identifier: string;
+  name: string;
+  dataType: string;
+  unit: string | null;
+  startTime: number;
+  endTime: number;
+  interval?: string;
+  aggregate?: TelemetryAggregate;
+}
+
+export function buildSeriesSql(query: SeriesQuery): string {
+  const table = `${DB()}.${telemetryTableName(query.deviceId, query.identifier)}`;
+  const start = tsdbString(formatDateTimeMs(query.startTime));
+  const end = tsdbString(formatDateTimeMs(query.endTime));
+  const numeric = NUMERIC_TYPES.has(query.dataType);
+  const aggregate =
+    query.aggregate && AGGREGATES.has(query.aggregate) && numeric ? query.aggregate : undefined;
+  const interval = query.interval && INTERVAL_RE.test(query.interval) ? query.interval : undefined;
+
+  if (interval && numeric) {
+    const fn = (aggregate ?? 'avg').toUpperCase();
+    return `SELECT _wstart AS ts, ${fn}(val) AS val FROM ${table} WHERE ts >= ${start} AND ts <= ${end} INTERVAL(${interval}) ORDER BY ts ASC LIMIT 2000`;
+  }
+  return `SELECT ts, val, str_value AS str_value FROM ${table} WHERE ts >= ${start} AND ts <= ${end} ORDER BY ts ASC LIMIT 2000`;
+}
+
+export async function queryTelemetrySeries(query: SeriesQuery): Promise<TelemetrySeries> {
+  const sql = buildSeriesSql(query);
+
+  let points: TelemetryPoint[] = [];
+  try {
+    const rows = await tsdb.query<{ ts: unknown; val: unknown; str_value?: unknown }>(sql);
+    points = rows.map((row) => ({
+      ts: typeof row.ts === 'string' ? row.ts : String(row.ts ?? ''),
+      value:
+        row.val === null || row.val === undefined || Number.isNaN(Number(row.val))
+          ? null
+          : Number(row.val),
+      strValue:
+        row.str_value === null || row.str_value === undefined ? null : String(row.str_value),
+    }));
+  } catch (error) {
+    if (error instanceof TsdbError && /not exist|does not exist/i.test(error.message)) {
+      points = [];
+    } else {
+      throw error;
+    }
+  }
+
+  return {
+    deviceId: query.deviceId,
+    identifier: query.identifier,
+    name: query.name,
+    dataType: query.dataType,
+    unit: query.unit,
+    points,
+  };
+}

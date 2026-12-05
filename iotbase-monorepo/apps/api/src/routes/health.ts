@@ -1,5 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import { cache, db, tsdb } from '../clients.js';
+import { env } from '../config/env.js';
+import { isMqttIngestConnected } from '../mqtt/ingest.js';
 import type { App } from '../app.js';
 import { apiResponseSchema, okBody } from '../utils/response.js';
 
@@ -18,6 +20,7 @@ const healthSchema = apiResponseSchema(
       mysql: serviceSchema,
       redis: serviceSchema,
       tdengine: serviceSchema,
+      mqtt: serviceSchema,
     }),
   }),
 );
@@ -57,7 +60,16 @@ export function registerHealthRoutes(app: App): void {
       check('redis', () => cache.ping()),
       check('tdengine', () => tsdb.ping()),
     ]);
-    const status = mysql.ok && redis.ok && tdengine.ok ? 'ok' : 'degraded';
+    const mqttEnabled = env.mqtt.enabled;
+    const mqttConnected = isMqttIngestConnected();
+    const mqtt = {
+      ok: mqttEnabled ? mqttConnected : true,
+      latencyMs: 0,
+      error: mqttEnabled ? (mqttConnected ? undefined : '未连接') : '未启用',
+    };
+
+    const status =
+      mysql.ok && redis.ok && tdengine.ok && mqtt.ok ? 'ok' : 'degraded';
     return c.json(
       okBody({
         status,
@@ -67,6 +79,7 @@ export function registerHealthRoutes(app: App): void {
           mysql: { ok: mysql.ok, latencyMs: mysql.latencyMs, error: mysql.error },
           redis: { ok: redis.ok, latencyMs: redis.latencyMs, error: redis.error },
           tdengine: { ok: tdengine.ok, latencyMs: tdengine.latencyMs, error: tdengine.error },
+          mqtt,
         },
       }),
       200,

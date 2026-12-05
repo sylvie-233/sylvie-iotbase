@@ -5,6 +5,7 @@ const serviceLabels: Record<string, string> = {
   mysql: 'MySQL 元数据',
   redis: 'Redis 缓存',
   tdengine: 'TDengine 时序库',
+  mqtt: 'EMQX 消息接入',
 };
 
 function Kpi({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -25,7 +26,11 @@ function ServiceRow({ name, service }: { name: string; service: ServiceHealth })
         <span className="text-[13px] text-ink-900">{serviceLabels[name] ?? name}</span>
       </div>
       <span className="data-num text-[12px] text-slate-600">
-        {service.ok ? `${service.latencyMs} ms` : service.error ?? '不可用'}
+        {!service.ok
+          ? service.error ?? '不可用'
+          : service.error === '未启用'
+            ? '未启用'
+            : `${service.latencyMs} ms`}
       </span>
     </div>
   );
@@ -83,13 +88,6 @@ export function DashboardPage() {
             ) : (
               <div className="px-4 py-6 text-[13px] text-slate-400">正在连接平台服务…</div>
             )}
-            <div className="flex items-center justify-between border-t border-mist-100 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <span className="status-dot bg-amber-500" />
-                <span className="text-[13px] text-ink-900">EMQX 消息接入</span>
-              </div>
-              <span className="text-[12px] text-slate-400">设备接入模块启用后自动检测</span>
-            </div>
           </div>
         </section>
 

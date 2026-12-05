@@ -9,7 +9,7 @@ import type {
   Paginated,
 } from '@iotbase/types';
 import { buildPaginated, generateProductKey, normalizePage, nowDateTime } from '@iotbase/utils';
-import { db } from '../clients.js';
+import { cache, db } from '../clients.js';
 import {
   sqlCountProducts,
   sqlDeleteProduct,
@@ -289,6 +289,7 @@ class ProductService {
       }
     });
 
+    await cache.del(`product:model:${productId}`);
     return this.getThingModel(productId);
   }
 }

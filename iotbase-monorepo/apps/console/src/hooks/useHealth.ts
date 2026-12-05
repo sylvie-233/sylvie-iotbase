@@ -15,6 +15,7 @@ export interface HealthData {
     mysql: ServiceHealth;
     redis: ServiceHealth;
     tdengine: ServiceHealth;
+    mqtt: ServiceHealth;
   };
 }
 

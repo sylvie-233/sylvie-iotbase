@@ -115,3 +115,15 @@ export function describeConditions(
     .map((item) => `${item.identifier} ${item.operator} ${String(item.expected)}`)
     .join(joiner);
 }
+
+/** 安全变量转换：把模板映射渲染为字符串变量（不使用任何代码执行） */
+export function renderTransform(
+  mapping: Record<string, string>,
+  context: Record<string, unknown>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, template] of Object.entries(mapping ?? {})) {
+    result[key] = renderTemplate(String(template ?? ''), context);
+  }
+  return result;
+}

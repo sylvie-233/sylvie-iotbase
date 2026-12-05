@@ -5,6 +5,7 @@ import {
   describeConditions,
   evaluateConditions,
   renderTemplate,
+  renderTransform,
   ruleScopeMatches,
 } from '../../src/services/rule-engine.js';
 
@@ -105,5 +106,33 @@ describe('renderTemplate / describeConditions', () => {
     const evaluated = evaluateConditions(conditions, 'OR', { temperature: 35, humidity: 40 });
     expect(describeConditions('OR', evaluated.results)).toContain('temperature > 30');
     expect(describeConditions('OR', evaluated.results)).toContain(' 或 ');
+  });
+});
+
+describe('renderTransform', () => {
+  it('将模板结果写入转换变量，并支持嵌套上下文', () => {
+    const result = renderTransform(
+      {
+        deviceLabel: '{{device.name}}（{{device.deviceId}}）',
+        temperature: '{{params.temperature}}',
+        previous: '{{vars.source}}',
+      },
+      {
+        device: { name: '一号灯', deviceId: 'abc123' },
+        params: { temperature: 35 },
+        vars: { source: 'auto' },
+      },
+    );
+    expect(result).toEqual({
+      deviceLabel: '一号灯（abc123）',
+      temperature: '35',
+      previous: 'auto',
+    });
+  });
+
+  it('缺少占位符时渲染为空字符串', () => {
+    expect(renderTransform({ missing: '{{params.none}}' }, { params: {}, vars: {} })).toEqual({
+      missing: '',
+    });
   });
 });

@@ -9,6 +9,7 @@ import {
   alarmRuleInputSchema,
   alarmRuleQuerySchema,
   ruleExecutionQuerySchema,
+  ruleRollbackSchema,
   ruleTestSchema,
 } from '../schemas/alarm.schema.js';
 import {
@@ -17,7 +18,9 @@ import {
   alarmStatsSchema,
   paginatedSchema,
   ruleExecutionSchema,
+  ruleStatsSchema,
   ruleTestResultSchema,
+  ruleVersionSchema,
 } from '../schemas/models.js';
 import { alarmService } from '../services/alarm.service.js';
 import { nowDateTime } from '@iotbase/utils';
@@ -129,6 +132,60 @@ const testRuleRoute = createRoute({
     200: {
       description: '调试结果',
       content: { 'application/json': { schema: apiResponseSchema(ruleTestResultSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const ruleVersionsRoute = createRoute({
+  method: 'get',
+  path: '/api/alarm-rules/{id}/versions',
+  tags: ['告警'],
+  summary: '规则版本历史（最近 50 个）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  request: { params: alarmIdParamSchema },
+  responses: {
+    200: {
+      description: '版本列表',
+      content: { 'application/json': { schema: apiResponseSchema(z.array(ruleVersionSchema)) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const rollbackRuleRoute = createRoute({
+  method: 'post',
+  path: '/api/alarm-rules/{id}/rollback',
+  tags: ['告警'],
+  summary: '回滚规则到指定版本',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_MANAGE)] as const,
+  request: {
+    params: alarmIdParamSchema,
+    body: { content: { 'application/json': { schema: ruleRollbackSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '回滚后的规则',
+      content: { 'application/json': { schema: apiResponseSchema(alarmRuleSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const ruleStatsRoute = createRoute({
+  method: 'get',
+  path: '/api/alarm-rules/{id}/stats',
+  tags: ['告警'],
+  summary: '规则执行指标',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  request: { params: alarmIdParamSchema },
+  responses: {
+    200: {
+      description: '规则执行指标',
+      content: { 'application/json': { schema: apiResponseSchema(ruleStatsSchema) } },
     },
     ...ErrorResponses,
   },
@@ -298,7 +355,8 @@ export function registerAlarmRoutes(app: App): void {
   app.openapi(updateRuleRoute, async (c) => {
     const { id } = c.req.valid('param');
     const input = c.req.valid('json');
-    const rule = await alarmService.updateRule(Number(id), input);
+    const operator = c.get('user');
+    const rule = await alarmService.updateRule(Number(id), input, operator.id);
     return c.json(okBody(rule, '规则已更新'), 200);
   });
 
@@ -314,6 +372,26 @@ export function registerAlarmRoutes(app: App): void {
     const input = c.req.valid('json');
     const result = await alarmService.testRule(Number(id), input);
     return c.json(okBody(result), 200);
+  });
+
+  app.openapi(ruleVersionsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const versions = await alarmService.listVersions(Number(id));
+    return c.json(okBody(versions), 200);
+  });
+
+  app.openapi(rollbackRuleRoute, async (c) => {
+    const operator = c.get('user');
+    const { id } = c.req.valid('param');
+    const { versionId } = c.req.valid('json');
+    const rule = await alarmService.rollbackVersion(Number(id), versionId, operator.id);
+    return c.json(okBody(rule, '规则已回滚'), 200);
+  });
+
+  app.openapi(ruleStatsRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const stats = await alarmService.ruleStats(Number(id));
+    return c.json(okBody(stats), 200);
   });
 
   app.openapi(deleteRuleRoute, async (c) => {

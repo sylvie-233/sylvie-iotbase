@@ -30,6 +30,11 @@ export type RuleAction =
       kind: 'service' | 'property-set';
       identifier?: string;
       params?: Record<string, unknown>;
+    }
+  | {
+      /** 变量转换动作：将模板渲染结果写入本次执行的 vars，供后续动作模板使用（不执行任意代码） */
+      type: 'transform';
+      mapping: Record<string, string>;
     };
 
 export interface AlarmRuleItem {
@@ -132,6 +137,30 @@ export interface RuleTestResult {
   conditions: RuleConditionResult[];
   actions: RuleAction[];
   detail: unknown;
+}
+
+/** 规则版本快照 */
+export interface RuleVersionItem {
+  id: number;
+  ruleId: number;
+  version: number;
+  snapshot: AlarmRuleInput;
+  createdAt: string;
+}
+
+/** 规则执行指标 */
+export interface RuleActionStat {
+  type: string;
+  ok: number;
+  fail: number;
+}
+
+export interface RuleStats {
+  hitCount: number;
+  lastTriggeredAt: string | null;
+  totalExecutions: number;
+  executionsTrend: Array<{ date: string; total: number }>;
+  actionStats: RuleActionStat[];
 }
 
 export interface AlarmRecordItem {

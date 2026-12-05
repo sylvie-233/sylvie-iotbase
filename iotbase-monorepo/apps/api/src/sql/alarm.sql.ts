@@ -549,3 +549,60 @@ export const sqlIncrementRuleHit = (ruleId: number, at: string): SqlFragment => 
   sql: 'UPDATE iot_alarm_rule SET hit_count = hit_count + 1, last_triggered_at = ? WHERE id = ?',
   params: [at, ruleId],
 });
+
+export interface RuleVersionRow {
+  id: number;
+  rule_id: number;
+  version: number;
+  snapshot: unknown;
+  created_by: number | null;
+  created_at: string;
+}
+
+export const sqlInsertRuleVersion = (input: {
+  ruleId: number;
+  snapshot: unknown;
+  createdBy: number | null;
+  at: string;
+}): SqlFragment => ({
+  sql: `INSERT INTO iot_rule_version (rule_id, version, snapshot, created_by, created_at)
+        SELECT ?, COALESCE(MAX(version), 0) + 1, ?, ?, ?
+        FROM iot_rule_version WHERE rule_id = ?`,
+  params: [
+    input.ruleId,
+    input.snapshot === null || input.snapshot === undefined
+      ? null
+      : JSON.stringify(input.snapshot),
+    input.createdBy,
+    input.at,
+    input.ruleId,
+  ],
+});
+
+export const sqlSelectRuleVersions = (ruleId: number, limit = 50): SqlFragment => ({
+  sql: 'SELECT * FROM iot_rule_version WHERE rule_id = ? ORDER BY version DESC LIMIT ?',
+  params: [ruleId, limit],
+});
+
+export const sqlSelectRuleVersionById = (id: number): SqlFragment => ({
+  sql: 'SELECT * FROM iot_rule_version WHERE id = ? LIMIT 1',
+  params: [id],
+});
+
+export const sqlCountRuleExecutionsTotal = (ruleId: number): SqlFragment => ({
+  sql: 'SELECT COUNT(*) AS total FROM iot_rule_execution WHERE rule_id = ?',
+  params: [ruleId],
+});
+
+export const sqlRuleExecutionTrend = (ruleId: number, fromDate: string): SqlFragment => ({
+  sql: `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COUNT(*) AS total
+        FROM iot_rule_execution
+        WHERE rule_id = ? AND created_at >= ?
+        GROUP BY day ORDER BY day ASC`,
+  params: [ruleId, `${fromDate} 00:00:00`],
+});
+
+export const sqlSelectRecentExecutionResults = (ruleId: number, limit = 500): SqlFragment => ({
+  sql: 'SELECT action_result FROM iot_rule_execution WHERE rule_id = ? ORDER BY id DESC LIMIT ?',
+  params: [ruleId, limit],
+});

@@ -378,3 +378,25 @@ export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
     }),
   );
 }
+
+export const ruleVersionSchema = z.object({
+  id: z.number(),
+  ruleId: z.number(),
+  version: z.number(),
+  snapshot: z.any(),
+  createdAt: z.string(),
+});
+
+export const ruleStatsSchema = z.object({
+  hitCount: z.number(),
+  lastTriggeredAt: z.string().nullable(),
+  totalExecutions: z.number(),
+  executionsTrend: z.array(z.object({ date: z.string(), total: z.number() })),
+  actionStats: z.array(
+    z.object({
+      type: z.string(),
+      ok: z.number(),
+      fail: z.number(),
+    }),
+  ),
+});

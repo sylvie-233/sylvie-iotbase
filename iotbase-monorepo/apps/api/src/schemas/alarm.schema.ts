@@ -45,6 +45,10 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     identifier: z.string().max(64).optional(),
     params: z.record(z.unknown()).optional(),
   }),
+  z.object({
+    type: z.literal('transform'),
+    mapping: z.record(z.string().max(500)),
+  }),
 ]);
 
 export const alarmRuleInputSchema = z.object({
@@ -120,4 +124,8 @@ export const alarmIdParamSchema = z.object({
 export const alarmBatchSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1, '请选择告警').max(200),
   action: z.enum(['acknowledge', 'clear']),
+});
+
+export const ruleRollbackSchema = z.object({
+  versionId: z.number().int().positive(),
 });

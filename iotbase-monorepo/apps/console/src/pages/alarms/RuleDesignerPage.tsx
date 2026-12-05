@@ -69,6 +69,7 @@ const actionTypeLabel: Record<string, string> = {
   http: 'HTTP 转发',
   mqtt: 'MQTT 发布',
   command: '设备指令',
+  transform: '变量转换',
 };
 
 const operatorOptions = ['>', '>=', '<', '<=', '=', '!='];
@@ -128,6 +129,7 @@ export function RuleDesignerPage() {
   const [selectedId, setSelectedId] = useState('trigger');
   const [saving, setSaving] = useState(false);
   const [paramsDraft, setParamsDraft] = useState('{}');
+  const [transformDraft, setTransformDraft] = useState('{}');
   const [testOpen, setTestOpen] = useState(false);
   const [testParams, setTestParams] = useState('{\n  \n}');
   const [testResult, setTestResult] = useState<RuleTestResult | null>(null);
@@ -209,6 +211,9 @@ export function RuleDesignerPage() {
     const action = actions[selected.index];
     if (action?.type === 'command') {
       setParamsDraft(JSON.stringify(action.params ?? {}, null, 2));
+    }
+    if (action?.type === 'transform') {
+      setTransformDraft(JSON.stringify(action.mapping ?? {}, null, 2));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected.kind, selected.index, selectedAction?.type]);
@@ -299,9 +304,11 @@ export function RuleDesignerPage() {
                         : '属性设置'
                       : action.type === 'notify'
                         ? action.title ?? '发送通知'
-                        : action.type === 'alarm'
-                          ? action.level ?? trigger.level
-                          : ''}
+                        : action.type === 'transform'
+                          ? `变量 ${Object.keys(action.mapping ?? {}).join('、') || '—'}`
+                          : action.type === 'alarm'
+                            ? action.level ?? trigger.level
+                            : ''}
               </div>
             </div>
           ),
@@ -970,7 +977,9 @@ export function RuleDesignerPage() {
                             ? { type: 'http', url: '' }
                             : type === 'mqtt'
                               ? { type: 'mqtt', topic: '' }
-                              : { type: 'command', kind: 'property-set', params: {} };
+                              : type === 'transform'
+                                ? { type: 'transform', mapping: {} }
+                                : { type: 'command', kind: 'property-set', params: {} };
                     updateAction(selected.index, next);
                   }}
                 >
@@ -979,6 +988,7 @@ export function RuleDesignerPage() {
                   <option value="http">HTTP 转发</option>
                   <option value="mqtt">MQTT 发布</option>
                   <option value="command">设备指令</option>
+                  <option value="transform">变量转换</option>
                 </select>
               </div>
 
@@ -1135,6 +1145,34 @@ export function RuleDesignerPage() {
                     />
                   </div>
                 </>
+              )}
+
+              {selectedAction.type === 'transform' && (
+                <div>
+                  <label className="label">变量映射（JSON）</label>
+                  <textarea
+                    className="input h-[110px] resize-y py-2 font-mono text-[11px]"
+                    value={transformDraft}
+                    onChange={(event) => {
+                      setTransformDraft(event.target.value);
+                      try {
+                        const parsed = JSON.parse(event.target.value) as Record<string, string>;
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                          updateAction(selected.index, {
+                            type: 'transform',
+                            mapping: parsed,
+                          });
+                        }
+                      } catch {
+                        // 输入中的 JSON 暂不更新
+                      }
+                    }}
+                    placeholder='{"label":"{{device.name}}","temp":"{{params.temperature}}"}'
+                  />
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                    键值将写入本次执行的 vars，后续动作可用 {'{{vars.key}}'} 引用；不执行任意代码。
+                  </p>
+                </div>
               )}
 
               {selectedAction.type === 'command' && (

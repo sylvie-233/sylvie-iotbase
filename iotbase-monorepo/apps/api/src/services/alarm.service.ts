@@ -10,7 +10,9 @@ import type {
   RuleConditionLogic,
   RuleExecutionItem,
   RuleGraph,
+  RuleStats,
   RuleTestResult,
+  RuleVersionItem,
   ThingModel,
 } from '@iotbase/types';
 import { buildPaginated, formatDateTime, normalizePage, nowDateTime } from '@iotbase/utils';
@@ -35,11 +37,13 @@ import {
   sqlCountAlarmsByStatus,
   sqlCountAlarmRules,
   sqlCountRuleExecutions,
+  sqlCountRuleExecutionsTotal,
   sqlDeleteAlarmRule,
   sqlIncrementRuleHit,
   sqlInsertAlarm,
   sqlInsertAlarmRule,
   sqlInsertRuleExecution,
+  sqlInsertRuleVersion,
   sqlReopenAlarm,
   sqlSelectActiveAlarm,
   sqlSelectAlarmRecordById,
@@ -49,12 +53,17 @@ import {
   sqlSelectAlarmRules,
   sqlSelectEnabledRulesForProduct,
   sqlSelectRecentClearedAlarm,
+  sqlRuleExecutionTrend,
+  sqlSelectRecentExecutionResults,
   sqlSelectRuleExecutions,
+  sqlSelectRuleVersionById,
+  sqlSelectRuleVersions,
   sqlTriggerAlarm,
   sqlUpdateAlarmRule,
   type AlarmRecordRow,
   type AlarmRuleRow,
   type RuleExecutionRow,
+  type RuleVersionRow,
 } from '../sql/alarm.sql.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
@@ -69,6 +78,7 @@ import {
   evaluateConditions,
   hasAlarmAction,
   renderTemplate,
+  renderTransform,
   ruleScopeMatches,
 } from './rule-engine.js';
 
@@ -317,6 +327,17 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           payload: action.payload?.slice(0, 4000),
         });
         break;
+      case 'transform':
+        actions.push({
+          type: 'transform',
+          mapping: Object.fromEntries(
+            Object.entries(action.mapping ?? {}).map(([key, value]) => [
+              key,
+              String(value).slice(0, 500),
+            ]),
+          ),
+        });
+        break;
       case 'command':
         if (action.kind === 'service' && !action.identifier) break;
         actions.push({
@@ -412,10 +433,16 @@ class AlarmService {
     });
     const result = await db.execute(fragment.sql, fragment.params);
     await invalidateRuleCache();
-    return this.getRule(result.insertId);
+    const created = await this.getRule(result.insertId);
+    await this.saveVersion(created, operatorId);
+    return created;
   }
 
-  async updateRule(id: number, input: AlarmRuleInput): Promise<AlarmRuleItem> {
+  async updateRule(
+    id: number,
+    input: AlarmRuleInput,
+    operatorId?: number,
+  ): Promise<AlarmRuleItem> {
     const existing = await db.first<AlarmRuleRow>(...toArgs(sqlSelectAlarmRuleById(id)));
     if (!existing) throw notFound('告警规则不存在');
 
@@ -478,7 +505,9 @@ class AlarmService {
     );
     await db.execute(fragment.sql, fragment.params);
     await invalidateRuleCache();
-    return this.getRule(id);
+    const updated = await this.getRule(id);
+    await this.saveVersion(updated, operatorId ?? null);
+    return updated;
   }
 
   async removeRule(id: number): Promise<void> {
@@ -486,6 +515,120 @@ class AlarmService {
     const fragment = sqlDeleteAlarmRule(id);
     await db.execute(fragment.sql, fragment.params);
     await invalidateRuleCache();
+  }
+
+  private toSnapshot(rule: AlarmRuleItem): AlarmRuleInput {
+    return {
+      name: rule.name,
+      ruleType: rule.ruleType,
+      level: rule.level,
+      enabled: rule.enabled,
+      productId: rule.productId,
+      devicePk: rule.devicePk,
+      identifier: rule.identifier,
+      operator: rule.operator,
+      threshold: rule.threshold,
+      eventLevelFilter: rule.eventLevelFilter,
+      silenceMinutes: rule.silenceMinutes,
+      description: rule.description,
+      conditions: rule.conditions,
+      conditionLogic: rule.conditionLogic,
+      actions: rule.actions,
+      scopeTags: rule.scopeTags,
+      scopeGroupId: rule.scopeGroupId,
+      forSeconds: rule.forSeconds,
+      graph: rule.graph,
+    };
+  }
+
+  private async saveVersion(rule: AlarmRuleItem, operatorId: number | null): Promise<void> {
+    const snapshot = this.toSnapshot(rule);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const fragment = sqlInsertRuleVersion({
+          ruleId: rule.id,
+          snapshot,
+          createdBy: operatorId,
+          at: nowDateTime(),
+        });
+        await db.execute(fragment.sql, fragment.params);
+        return;
+      } catch (error) {
+        if ((error as { errno?: number }).errno === 1062 && attempt === 0) continue;
+        log.warn({ err: error, ruleId: rule.id }, '规则版本快照写入失败');
+        return;
+      }
+    }
+  }
+
+  /** 规则版本历史（最多 50 条，按版本倒序） */
+  async listVersions(ruleId: number): Promise<RuleVersionItem[]> {
+    await this.getRule(ruleId);
+    const fragment = sqlSelectRuleVersions(ruleId, 50);
+    const rows = await db.rows<RuleVersionRow>(fragment.sql, fragment.params);
+    return rows.map((row) => ({
+      id: row.id,
+      ruleId: row.rule_id,
+      version: row.version,
+      snapshot: parseJson<AlarmRuleInput>(row.snapshot, {
+        name: '',
+        ruleType: 'threshold',
+        level: 'major',
+      }),
+      createdAt: row.created_at,
+    }));
+  }
+
+  /** 回滚到指定版本：以该快照更新规则并生成一个新版本 */
+  async rollbackVersion(
+    ruleId: number,
+    versionId: number,
+    operatorId: number,
+  ): Promise<AlarmRuleItem> {
+    const row = await db.first<RuleVersionRow>(...toArgs(sqlSelectRuleVersionById(versionId)));
+    if (!row || row.rule_id !== ruleId) throw notFound('规则版本不存在');
+    const snapshot = parseJson<AlarmRuleInput | null>(row.snapshot, null);
+    if (!snapshot) throw badRequest('规则版本快照损坏');
+    return this.updateRule(ruleId, snapshot, operatorId);
+  }
+
+  /** 规则执行指标：命中次数、近 7 天执行趋势与动作成功/失败统计 */
+  async ruleStats(ruleId: number): Promise<RuleStats> {
+    const rule = await this.getRule(ruleId);
+    const days: string[] = [];
+    const now = Date.now();
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      days.push(formatDateTime(new Date(now - offset * 86_400_000)).slice(0, 10));
+    }
+    const trendFragment = sqlRuleExecutionTrend(ruleId, days[0]!);
+    const totalFragment = sqlCountRuleExecutionsTotal(ruleId);
+    const recentFragment = sqlSelectRecentExecutionResults(ruleId, 500);
+    const [totalRow, trendRows, recentRows] = await Promise.all([
+      db.first<{ total: number }>(totalFragment.sql, totalFragment.params),
+      db.rows<{ day: string; total: number }>(trendFragment.sql, trendFragment.params),
+      db.rows<{ action_result: unknown }>(recentFragment.sql, recentFragment.params),
+    ]);
+
+    const trendMap = new Map(trendRows.map((row) => [String(row.day), Number(row.total) || 0]));
+    const actionMap = new Map<string, { ok: number; fail: number }>();
+    for (const row of recentRows) {
+      const results = parseJson<Array<{ type?: string; ok?: boolean }>>(row.action_result, []);
+      for (const item of results) {
+        if (!item?.type) continue;
+        const stat = actionMap.get(item.type) ?? { ok: 0, fail: 0 };
+        if (item.ok) stat.ok += 1;
+        else stat.fail += 1;
+        actionMap.set(item.type, stat);
+      }
+    }
+
+    return {
+      hitCount: rule.hitCount,
+      lastTriggeredAt: rule.lastTriggeredAt,
+      totalExecutions: Number(totalRow?.total) || 0,
+      executionsTrend: days.map((date) => ({ date, total: trendMap.get(date) ?? 0 })),
+      actionStats: [...actionMap.entries()].map(([type, stat]) => ({ type, ...stat })),
+    };
   }
 
   /** 规则执行记录（命中后） */
@@ -915,10 +1058,11 @@ class AlarmService {
   ): Promise<void> {
     const actions = this.runtimeActions(rule);
     const actionResults: Array<{ type: string; ok: boolean; error?: string }> = [];
+    const vars: Record<string, unknown> = {};
 
     for (const action of actions) {
       try {
-        await this.executeAction(rule, device, action, triggerType, source, results, logic);
+        await this.executeAction(rule, device, action, triggerType, source, results, logic, vars);
         actionResults.push({ type: action.type, ok: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -964,6 +1108,7 @@ class AlarmService {
     source: Record<string, unknown>,
     results: ReturnType<typeof evaluateConditions>['results'],
     logic: RuleConditionLogic,
+    vars: Record<string, unknown>,
   ): Promise<void> {
     const at = nowDateTime();
     const context: Record<string, unknown> = {
@@ -979,6 +1124,7 @@ class AlarmService {
       params: source,
       value: results[0]?.actual ?? null,
       conditions: results,
+      vars,
       ts: at,
     };
 
@@ -1051,6 +1197,10 @@ class AlarmService {
               ts: Date.now(),
             });
         await publishDownlink(topic, payload);
+        break;
+      }
+      case 'transform': {
+        Object.assign(vars, renderTransform(action.mapping ?? {}, context));
         break;
       }
       case 'command': {

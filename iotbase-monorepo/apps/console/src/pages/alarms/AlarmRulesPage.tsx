@@ -11,7 +11,9 @@ import type {
   Paginated,
   ProductDetail,
   RuleExecutionItem,
+  RuleStats,
   RuleTestResult,
+  RuleVersionItem,
   ThingModel,
 } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
@@ -85,6 +87,7 @@ const actionLabel: Record<string, string> = {
   http: 'HTTP',
   mqtt: 'MQTT',
   command: '指令',
+  transform: '转换',
 };
 
 function conditionText(rule: AlarmRuleItem): string {
@@ -768,6 +771,215 @@ function RuleExecutionsModal({
   );
 }
 
+function RuleVersionsModal({
+  rule,
+  onClose,
+  onRolledBack,
+}: {
+  rule: AlarmRuleItem | null;
+  onClose: () => void;
+  onRolledBack: () => void;
+}) {
+  const { data, isLoading, error, mutate } = useSWR<RuleVersionItem[]>(
+    rule ? `/alarm-rules/${rule.id}/versions` : null,
+    fetcher,
+  );
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [rolling, setRolling] = useState(false);
+
+  async function rollback(versionId: number): Promise<void> {
+    if (!rule) return;
+    setRolling(true);
+    try {
+      await apiRequest(`/alarm-rules/${rule.id}/rollback`, {
+        method: 'POST',
+        body: { versionId },
+      });
+      toast('规则已回滚');
+      onRolledBack();
+      onClose();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : '回滚失败', 'error');
+    } finally {
+      setRolling(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={Boolean(rule)}
+      title={`版本历史 · ${rule?.name ?? ''}`}
+      description="每次保存都会生成版本快照；回滚会以所选版本更新规则并生成一个新版本。"
+      width="max-w-[640px]"
+      onClose={onClose}
+      footer={
+        <button className="btn btn-ghost" onClick={onClose}>
+          关闭
+        </button>
+      }
+    >
+      {error ? (
+        <p className="text-[12px] text-coral-600">加载失败：{error.message}</p>
+      ) : isLoading ? (
+        <p className="text-[12px] text-slate-400">正在加载版本…</p>
+      ) : (data?.length ?? 0) === 0 ? (
+        <p className="py-6 text-center text-[12px] text-slate-400">暂无版本记录</p>
+      ) : (
+        <div className="max-h-[420px] divide-y divide-mist-100 overflow-y-auto">
+          {data?.map((version, index) => (
+            <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <div>
+                <div className="flex items-center gap-2 text-[12px] text-ink-900">
+                  <Badge tone={index === 0 ? 'teal' : 'slate'}>v{version.version}</Badge>
+                  <span>{version.snapshot.name || '未命名规则'}</span>
+                </div>
+                <div className="data-num mt-0.5 text-[11px] text-slate-400">
+                  {version.createdAt}
+                </div>
+              </div>
+              {confirmId === version.id ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    className="btn btn-primary h-7"
+                    onClick={() => void rollback(version.id)}
+                    disabled={rolling}
+                  >
+                    {rolling ? '回滚中…' : '确认回滚'}
+                  </button>
+                  <button className="btn btn-ghost h-7" onClick={() => setConfirmId(null)}>
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50 disabled:text-slate-300"
+                  onClick={() => setConfirmId(version.id)}
+                  disabled={index === 0}
+                  title={index === 0 ? '当前版本' : '回滚到此版本'}
+                >
+                  {index === 0 ? '当前版本' : '回滚'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function RuleStatsModal({
+  rule,
+  onClose,
+}: {
+  rule: AlarmRuleItem | null;
+  onClose: () => void;
+}) {
+  const { data, isLoading, error } = useSWR<RuleStats>(
+    rule ? `/alarm-rules/${rule.id}/stats` : null,
+    fetcher,
+  );
+  const trend = data?.executionsTrend ?? [];
+  const max = Math.max(1, ...trend.map((point) => point.total));
+
+  return (
+    <Modal
+      open={Boolean(rule)}
+      title={`执行指标 · ${rule?.name ?? ''}`}
+      description="命中次数、近 7 天执行趋势与动作成功/失败统计（基于最近 500 条执行记录）。"
+      width="max-w-[640px]"
+      onClose={onClose}
+      footer={
+        <button className="btn btn-ghost" onClick={onClose}>
+          关闭
+        </button>
+      }
+    >
+      {error ? (
+        <p className="text-[12px] text-coral-600">加载失败：{error.message}</p>
+      ) : isLoading ? (
+        <p className="text-[12px] text-slate-400">正在加载指标…</p>
+      ) : data ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-xs border border-mist-200 px-3 py-2">
+              <div className="text-[11px] text-slate-400">命中次数</div>
+              <div className="data-num mt-1 text-[18px] font-medium text-ink-900">
+                {data.hitCount}
+              </div>
+            </div>
+            <div className="rounded-xs border border-mist-200 px-3 py-2">
+              <div className="text-[11px] text-slate-400">执行记录</div>
+              <div className="data-num mt-1 text-[18px] font-medium text-ink-900">
+                {data.totalExecutions}
+              </div>
+            </div>
+            <div className="rounded-xs border border-mist-200 px-3 py-2">
+              <div className="text-[11px] text-slate-400">最近触发</div>
+              <div className="mt-1.5 text-[12px] text-ink-900">
+                {data.lastTriggeredAt ?? '—'}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-[12px] text-slate-600">近 7 天执行次数</div>
+            <div className="flex items-end gap-1.5">
+              {trend.map((point) => (
+                <div
+                  key={point.date}
+                  className="group flex flex-1 flex-col items-center gap-1"
+                  title={`${point.date}：${point.total} 次`}
+                >
+                  <div className="flex h-16 w-full items-end">
+                    <div
+                      className="w-full rounded-t-[2px] bg-teal-500/75 group-hover:bg-teal-600"
+                      style={{
+                        height: `${
+                          point.total === 0
+                            ? 2
+                            : Math.max(8, Math.round((point.total / max) * 100))
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-slate-400">{point.date.slice(5)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-[12px] text-slate-600">动作成功 / 失败</div>
+            {data.actionStats.length === 0 ? (
+              <p className="text-[12px] text-slate-400">暂无动作执行数据</p>
+            ) : (
+              <table className="hairline-table">
+                <thead>
+                  <tr>
+                    <th>动作</th>
+                    <th>成功</th>
+                    <th>失败</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.actionStats.map((stat) => (
+                    <tr key={stat.type}>
+                      <td className="text-[12px]">{actionLabel[stat.type] ?? stat.type}</td>
+                      <td className="data-num text-[12px] text-teal-700">{stat.ok}</td>
+                      <td className="data-num text-[12px] text-coral-600">{stat.fail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </Modal>
+  );
+}
+
 export function AlarmRulesPage() {
   const canManage = usePermission()('alarm:manage');
   const [page, setPage] = useState(1);
@@ -796,6 +1008,8 @@ export function AlarmRulesPage() {
   const [deleting, setDeleting] = useState(false);
   const [testTarget, setTestTarget] = useState<AlarmRuleItem | null>(null);
   const [executionsTarget, setExecutionsTarget] = useState<AlarmRuleItem | null>(null);
+  const [versionsTarget, setVersionsTarget] = useState<AlarmRuleItem | null>(null);
+  const [statsTarget, setStatsTarget] = useState<AlarmRuleItem | null>(null);
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -999,6 +1213,18 @@ export function AlarmRulesPage() {
                       >
                         记录
                       </button>
+                      <button
+                        className="rounded-xs px-2 py-1 text-[12px] text-slate-600 hover:bg-mist-50"
+                        onClick={() => setVersionsTarget(rule)}
+                      >
+                        版本
+                      </button>
+                      <button
+                        className="rounded-xs px-2 py-1 text-[12px] text-slate-600 hover:bg-mist-50"
+                        onClick={() => setStatsTarget(rule)}
+                      >
+                        指标
+                      </button>
                       {canManage && (
                         <>
                           <Link
@@ -1053,6 +1279,12 @@ export function AlarmRulesPage() {
         rule={executionsTarget}
         onClose={() => setExecutionsTarget(null)}
       />
+      <RuleVersionsModal
+        rule={versionsTarget}
+        onClose={() => setVersionsTarget(null)}
+        onRolledBack={() => void mutate()}
+      />
+      <RuleStatsModal rule={statsTarget} onClose={() => setStatsTarget(null)} />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

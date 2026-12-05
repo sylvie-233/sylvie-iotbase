@@ -1,6 +1,6 @@
 param(
   [Parameter(Position = 0)]
-  [ValidateSet('up', 'stack', 'down', 'reset', 'status', 'logs', 'dev', 'init')]
+  [ValidateSet('up', 'stack', 'down', 'reset', 'status', 'logs', 'dev', 'init', 'mq')]
   [string]$Command = 'up',
   [string]$Service = ''
 )
@@ -37,6 +37,15 @@ switch ($Command) {
     Write-Host ''
     Write-Host '下一步：cd iotbase-monorepo; pnpm install; pnpm db:init; pnpm dev'
     Write-Host '或全栈容器化运行（含 API / 控制台 / 模拟器）：pwsh ./manage.ps1 stack'
+  }
+  'mq' {
+    Invoke-Compose @('--profile', 'mq', 'up', '-d')
+    Write-Host ''
+    Write-Host '消息中间件已启动：'
+    Write-Host '  RabbitMQ   localhost:5672 (管理台 http://localhost:15672，iotbase / iotbase123)'
+    Write-Host '  Kafka      localhost:29092（容器内 kafka:9092）'
+    Write-Host ''
+    Write-Host '本机 pnpm dev 使用 apps/api/.env 中的 KAFKA_BROKERS=127.0.0.1:29092。'
   }
   'stack' {
     Invoke-Compose @('--profile', 'apps', 'up', '-d', '--build')

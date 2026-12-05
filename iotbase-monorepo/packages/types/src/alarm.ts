@@ -34,6 +34,23 @@ export type RuleAction =
     }
   | { type: 'mqtt'; topic: string; payload?: string; retry?: number; when?: RuleCondition }
   | {
+      type: 'kafka';
+      topic: string;
+      key?: string;
+      payload?: string;
+      retry?: number;
+      when?: RuleCondition;
+    }
+  | {
+      type: 'rabbitmq';
+      exchange?: string;
+      routingKey?: string;
+      queue?: string;
+      payload?: string;
+      retry?: number;
+      when?: RuleCondition;
+    }
+  | {
       type: 'command';
       kind: 'service' | 'property-set';
       identifier?: string;
@@ -101,7 +118,7 @@ export interface AlarmRuleInput {
   graph?: RuleGraph | null;
 }
 
-/** 可视化编排布局（执行仍使用 conditions / actions，graph 仅保存节点位置与连线） */
+/** 可视化编排：dag=true 时按连线执行（条件节点可走满足/不满足出口） */
 export interface RuleGraphNode {
   id: string;
   type: 'trigger' | 'condition' | 'action';
@@ -112,11 +129,25 @@ export interface RuleGraphEdge {
   id: string;
   source: string;
   target: string;
+  /** 条件节点出口：true=满足，false=不满足；其他节点忽略 */
+  sourceHandle?: string | null;
 }
 
 export interface RuleGraph {
   nodes: RuleGraphNode[];
   edges: RuleGraphEdge[];
+  /** 新版编排保存为 true；旧数据缺省时仍按 conditions + actions 线性执行 */
+  dag?: boolean;
+}
+
+/** DAG 单节点执行结果（调试与执行记录） */
+export interface RuleDagNodeResult {
+  id: string;
+  type: 'trigger' | 'condition' | 'action';
+  status: 'executed' | 'skipped' | 'failed';
+  matched?: boolean;
+  actionType?: string;
+  error?: string;
 }
 
 /** 规则执行记录（命中后） */
@@ -147,6 +178,8 @@ export interface RuleTestResult {
   conditions: RuleConditionResult[];
   actions: RuleAction[];
   detail: unknown;
+  /** DAG 模式的节点执行预览 */
+  dag?: RuleDagNodeResult[];
 }
 
 /** 规则版本快照 */

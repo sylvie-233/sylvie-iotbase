@@ -26,6 +26,7 @@ import { registerUserRoutes } from './routes/users.routes.js';
 import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSceneRoutes } from './routes/scene.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
+import { mqBridgeService } from './services/mq-bridge.service.js';
 import { streamService } from './services/stream.service.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
@@ -81,7 +82,7 @@ async function main(): Promise<void> {
     stopBackgroundJobs();
     server.close();
     await stopMqttIngest();
-    await Promise.allSettled([cache.close(), db.close()]);
+    await Promise.allSettled([cache.close(), db.close(), mqBridgeService.close()]);
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

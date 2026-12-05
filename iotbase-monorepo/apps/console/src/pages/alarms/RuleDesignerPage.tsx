@@ -1,20 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import {
   Background,
   Controls,
+  Handle,
   MiniMap,
+  Position,
   ReactFlow,
+  type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
   type NodeChange,
+  type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
   ArrowLeft,
   CirclePlus,
   Play,
+  RotateCcw,
   Save,
   Trash2,
   Workflow,
@@ -29,6 +35,8 @@ import type {
   ProductDetail,
   RuleAction,
   RuleCondition,
+  RuleDagNodeResult,
+  RuleGraphEdge,
   RuleTestResult,
   ThingModel,
 } from '@iotbase/types';
@@ -68,11 +76,110 @@ const actionTypeLabel: Record<string, string> = {
   notify: '通知渠道',
   http: 'HTTP 转发',
   mqtt: 'MQTT 发布',
+  kafka: 'Kafka 桥接',
+  rabbitmq: 'RabbitMQ 桥接',
   command: '设备指令',
   transform: '变量转换',
 };
 
 const operatorOptions = ['>', '>=', '<', '<=', '=', '!='];
+
+/** 条件节点：右侧「满足 / 不满足」双出口 */
+function ConditionNode({ data }: NodeProps) {
+  const label = (data as { label?: ReactNode }).label;
+  return (
+    <div className="relative w-[220px] rounded-[6px] border border-mist-200 bg-white p-2.5 text-left shadow-sm">
+      {label}
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{ width: 10, height: 10, background: '#fff', border: '2px solid #12918f' }}
+      />
+      <Handle
+        id="true"
+        type="source"
+        position={Position.Right}
+        style={{ top: '38%', width: 10, height: 10, background: '#12918f', border: '2px solid #fff' }}
+      />
+      <Handle
+        id="false"
+        type="source"
+        position={Position.Right}
+        style={{ top: '72%', width: 10, height: 10, background: '#e07a5f', border: '2px solid #fff' }}
+      />
+      <span className="pointer-events-none absolute -right-1 top-[24%] text-[9px] text-teal-700">
+        满足
+      </span>
+      <span className="pointer-events-none absolute -right-2 top-[58%] text-[9px] text-coral-600">
+        不满足
+      </span>
+    </div>
+  );
+}
+
+const nodeTypes = { condition: ConditionNode };
+
+/** 默认连线：AND 串行、OR 触发节点并行分发条件；条件出口固定为 true */
+function defaultRuleDagEdges(
+  conditionCount: number,
+  actionCount: number,
+  logic: 'AND' | 'OR',
+): RuleGraphEdge[] {
+  const result: RuleGraphEdge[] = [];
+  const push = (source: string, target: string, sourceHandle: 'true' | null = null) => {
+    const id = `edge-${source}-${target}-${sourceHandle ?? 'out'}`;
+    if (result.some((edge) => edge.id === id)) return;
+    result.push({ id, source, target, sourceHandle });
+  };
+  const conditionIds = Array.from({ length: conditionCount }, (_, index) => `condition-${index}`);
+  const actionIds = Array.from({ length: actionCount }, (_, index) => `action-${index}`);
+  if (logic === 'OR' && conditionIds.length > 0) {
+    for (const conditionId of conditionIds) {
+      push('trigger', conditionId);
+      if (actionIds[0]) push(conditionId, actionIds[0], 'true');
+    }
+    for (let index = 0; index < actionIds.length - 1; index += 1) {
+      push(actionIds[index]!, actionIds[index + 1]!);
+    }
+  } else {
+    let previous = 'trigger';
+    for (const conditionId of conditionIds) {
+      push(previous, conditionId, previous.startsWith('condition-') ? 'true' : null);
+      previous = conditionId;
+    }
+    for (const actionId of actionIds) {
+      push(previous, actionId, previous.startsWith('condition-') ? 'true' : null);
+      previous = actionId;
+    }
+  }
+  return result;
+}
+
+function graphHasCycle(edges: RuleGraphEdge[], nodeIds: string[]): boolean {
+  const adjacency = new Map<string, string[]>();
+  const indegree = new Map<string, number>();
+  for (const id of nodeIds) {
+    adjacency.set(id, []);
+    indegree.set(id, 0);
+  }
+  for (const edge of edges) {
+    if (!adjacency.has(edge.source) || !adjacency.has(edge.target)) continue;
+    adjacency.get(edge.source)!.push(edge.target);
+    indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1);
+  }
+  const queue = [...indegree.entries()].filter(([, value]) => value === 0).map(([id]) => id);
+  let visited = 0;
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    visited += 1;
+    for (const target of adjacency.get(id) ?? []) {
+      const next = (indegree.get(target) ?? 0) - 1;
+      indegree.set(target, next);
+      if (next === 0) queue.push(target);
+    }
+  }
+  return visited !== nodeIds.length;
+}
 
 function defaultPosition(kind: 'trigger' | 'condition' | 'action', index: number) {
   if (kind === 'trigger') return { x: 0, y: 170 };
@@ -126,6 +233,7 @@ export function RuleDesignerPage() {
   ]);
   const [actions, setActions] = useState<RuleAction[]>([{ type: 'alarm' }]);
   const [positions, setPositions] = useState<DesignerPositions>({});
+  const [customEdges, setCustomEdges] = useState<RuleGraphEdge[] | null>(null);
   const [selectedId, setSelectedId] = useState('trigger');
   const [saving, setSaving] = useState(false);
   const [paramsDraft, setParamsDraft] = useState('{}');
@@ -191,6 +299,19 @@ export function RuleDesignerPage() {
         ? Object.fromEntries(rule.graph.nodes.map((node) => [node.id, node.position]))
         : {},
     );
+    setCustomEdges(
+      rule.graph?.dag === true
+        ? rule.graph.edges.map((edge) => ({
+            id: edge.id,
+            source: edge.source,
+            target: edge.target,
+            sourceHandle:
+              edge.sourceHandle === 'true' || edge.sourceHandle === 'false'
+                ? edge.sourceHandle
+                : null,
+          }))
+        : null,
+    );
   }, [rule]);
 
   const selected = useMemo(() => {
@@ -253,6 +374,7 @@ export function RuleDesignerPage() {
       const id = `condition-${index}`;
       list.push({
         id,
+        type: 'condition',
         position: positions[id] ?? defaultPosition('condition', index),
         data: {
           label: (
@@ -268,13 +390,6 @@ export function RuleDesignerPage() {
               </div>
             </div>
           ),
-        },
-        style: {
-          width: 220,
-          borderRadius: 6,
-          border: '1px solid #d8e3e3',
-          background: '#ffffff',
-          padding: 10,
         },
       });
     });
@@ -298,7 +413,11 @@ export function RuleDesignerPage() {
                   ? action.url ?? ''
                   : action.type === 'mqtt'
                     ? action.topic ?? ''
-                    : action.type === 'command'
+                    : action.type === 'kafka'
+                      ? action.topic ?? ''
+                      : action.type === 'rabbitmq'
+                        ? action.queue || action.exchange || ''
+                        : action.type === 'command'
                       ? action.kind === 'service'
                         ? `服务 ${action.identifier ?? ''}`
                         : '属性设置'
@@ -331,20 +450,66 @@ export function RuleDesignerPage() {
     return list;
   }, [actions, conditions, positions, trigger]);
 
-  const edges = useMemo<Edge[]>(() => {
-    const chain = ['trigger', ...conditions.map((_, i) => `condition-${i}`), ...actions.map((_, i) => `action-${i}`)];
-    const result: Edge[] = [];
-    for (let index = 0; index < chain.length - 1; index += 1) {
-      result.push({
-        id: `edge-${chain[index]}-${chain[index + 1]}`,
-        source: chain[index]!,
-        target: chain[index + 1]!,
+  const flowEdges = useMemo(
+    () =>
+      customEdges ??
+      defaultRuleDagEdges(conditions.length, actions.length, trigger.conditionLogic),
+    [customEdges, conditions.length, actions.length, trigger.conditionLogic],
+  );
+
+  const edges = useMemo<Edge[]>(
+    () =>
+      flowEdges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle ?? undefined,
         animated: true,
-        style: { stroke: '#12918f', strokeWidth: 1.5 },
+        style:
+          edge.sourceHandle === 'false'
+            ? { stroke: '#e07a5f', strokeWidth: 1.5, strokeDasharray: '4 3' }
+            : { stroke: '#12918f', strokeWidth: 1.5 },
+      })),
+    [flowEdges],
+  );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (!connection.source || !connection.target) return;
+      if (connection.source === connection.target) return;
+      if (connection.target === 'trigger') return;
+      const sourceHandle =
+        connection.source.startsWith('condition-')
+          ? connection.sourceHandle === 'false'
+            ? 'false'
+            : 'true'
+          : null;
+      const id = `edge-${connection.source}-${connection.target}-${sourceHandle ?? 'out'}`;
+      setCustomEdges((current) => {
+        const baseEdges = current ?? flowEdges;
+        if (baseEdges.some((edge) => edge.id === id)) return baseEdges;
+        return [
+          ...baseEdges,
+          {
+            id,
+            source: connection.source,
+            target: connection.target,
+            sourceHandle,
+          },
+        ];
       });
-    }
-    return result;
-  }, [actions, conditions]);
+    },
+    [flowEdges],
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: EdgeChange[]) => {
+      const removed = new Set(changes.filter((change) => change.type === 'remove').map((change) => change.id));
+      if (removed.size === 0) return;
+      setCustomEdges((current) => (current ?? flowEdges).filter((edge) => !removed.has(edge.id)));
+    },
+    [flowEdges],
+  );
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
     setPositions((current) => {
@@ -378,20 +543,24 @@ export function RuleDesignerPage() {
       ...current,
       { identifier, operator: '>', value: 0 },
     ]);
+    setCustomEdges(null);
     setSelectedId(`condition-${conditions.length}`);
   }
 
   function addAction(): void {
     setActions((current) => [...current, { type: 'alarm' }]);
+    setCustomEdges(null);
     setSelectedId(`action-${actions.length}`);
   }
 
   function removeSelected(): void {
     if (selected.kind === 'condition') {
       setConditions((current) => current.filter((_, i) => i !== selected.index));
+      setCustomEdges(null);
       setSelectedId('trigger');
     } else if (selected.kind === 'action') {
       setActions((current) => current.filter((_, i) => i !== selected.index));
+      setCustomEdges(null);
       setSelectedId('trigger');
     }
   }
@@ -426,12 +595,29 @@ export function RuleDesignerPage() {
         toast('MQTT 动作缺少 Topic', 'error');
         return;
       }
+      if (action.type === 'kafka' && !action.topic) {
+        toast('Kafka 动作缺少 Topic', 'error');
+        return;
+      }
+      if (action.type === 'rabbitmq' && !action.queue && !action.exchange) {
+        toast('RabbitMQ 动作需要填写队列或交换器', 'error');
+        return;
+      }
       if (action.type === 'command' && action.kind === 'service' && !action.identifier) {
         toast('服务调用动作缺少 serviceId', 'error');
         return;
       }
     }
 
+    const graphEdgesRaw = flowEdges;
+    const conditionIndexMap = new Map<number, number>();
+    let nextConditionIndex = 0;
+    conditions.forEach((item, index) => {
+      if (item.identifier) {
+        conditionIndexMap.set(index, nextConditionIndex);
+        nextConditionIndex += 1;
+      }
+    });
     const validConditions = conditions.filter((item) => item.identifier);
     const firstCondition = validConditions[0];
     const graphNodes = [
@@ -447,11 +633,34 @@ export function RuleDesignerPage() {
         position: positions[`action-${index}`] ?? defaultPosition('action', index),
       })),
     ];
-    const graphEdges = edges.map((edge) => ({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-    }));
+    const remapNodeId = (id: string): string | null => {
+      const match = /^condition-(\d+)$/.exec(id);
+      if (!match) return id;
+      const mapped = conditionIndexMap.get(Number(match[1]));
+      return mapped === undefined ? null : `condition-${mapped}`;
+    };
+    const graphEdges = graphEdgesRaw
+      .map((edge) => {
+        const source = remapNodeId(edge.source);
+        const target = remapNodeId(edge.target);
+        if (!source || !target) return null;
+        return {
+          id: `edge-${source}-${target}-${edge.sourceHandle ?? 'out'}`,
+          source,
+          target,
+          sourceHandle: edge.sourceHandle ?? null,
+        };
+      })
+      .filter((edge): edge is NonNullable<typeof edge> => edge !== null);
+    const nodeIds = [
+      'trigger',
+      ...validConditions.map((_, index) => `condition-${index}`),
+      ...actions.map((_, index) => `action-${index}`),
+    ];
+    if (graphHasCycle(graphEdges, nodeIds)) {
+      toast('连线存在环，请调整后再保存', 'error');
+      return;
+    }
 
     const body = {
       name: trigger.name.trim(),
@@ -486,7 +695,7 @@ export function RuleDesignerPage() {
         .filter(Boolean),
       scopeGroupId: trigger.scopeGroupId ? Number(trigger.scopeGroupId) : null,
       forSeconds: trigger.ruleType === 'threshold' ? Number(trigger.forSeconds) || 0 : 0,
-      graph: { nodes: graphNodes, edges: graphEdges },
+      graph: { nodes: graphNodes, edges: graphEdges, dag: true },
     };
 
     setSaving(true);
@@ -629,16 +838,31 @@ export function RuleDesignerPage() {
               </button>
             </div>
             <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <span className="hidden max-w-[300px] truncate xl:inline">
+                拖拽节点右侧圆点连线；条件节点提供满足 / 不满足出口，多出口并行、汇聚只执行一次
+              </span>
+              <button
+                className="btn btn-ghost h-7"
+                onClick={() => {
+                  setCustomEdges(null);
+                  toast('已重置为默认连线');
+                }}
+                title="按当前条件逻辑重新生成连线"
+              >
+                <RotateCcw size={12} />
+                重置连线
+              </button>
               <span>条件逻辑</span>
               <select
                 className="input h-7 w-[92px] text-[11px]"
                 value={trigger.conditionLogic}
-                onChange={(event) =>
+                onChange={(event) => {
                   setTrigger({
                     ...trigger,
                     conditionLogic: event.target.value as 'AND' | 'OR',
-                  })
-                }
+                  });
+                  setCustomEdges(null);
+                }}
               >
                 <option value="AND">AND</option>
                 <option value="OR">OR</option>
@@ -654,8 +878,20 @@ export function RuleDesignerPage() {
               <ReactFlow
                 nodes={nodes}
                 edges={edges}
+                nodeTypes={nodeTypes}
                 onNodesChange={handleNodesChange}
+                onEdgesChange={handleEdgesChange}
+                onConnect={handleConnect}
+                isValidConnection={(connection) =>
+                  Boolean(
+                    connection.source &&
+                      connection.target &&
+                      connection.source !== connection.target &&
+                      connection.target !== 'trigger',
+                  )
+                }
                 onNodeClick={(_, node) => setSelectedId(node.id)}
+                connectionLineStyle={{ stroke: '#12918f', strokeWidth: 1.5 }}
                 fitView
                 minZoom={0.4}
                 maxZoom={1.4}
@@ -982,9 +1218,13 @@ export function RuleDesignerPage() {
                             ? { type: 'http', url: '' }
                             : type === 'mqtt'
                               ? { type: 'mqtt', topic: '' }
-                              : type === 'transform'
-                                ? { type: 'transform', mapping: {} }
-                                : { type: 'command', kind: 'property-set', params: {} };
+                              : type === 'kafka'
+                                ? { type: 'kafka', topic: '' }
+                                : type === 'rabbitmq'
+                                  ? { type: 'rabbitmq', queue: '' }
+                                  : type === 'transform'
+                                    ? { type: 'transform', mapping: {} }
+                                    : { type: 'command', kind: 'property-set', params: {} };
                     updateAction(selected.index, next);
                   }}
                 >
@@ -992,6 +1232,8 @@ export function RuleDesignerPage() {
                   <option value="notify">通知渠道</option>
                   <option value="http">HTTP 转发</option>
                   <option value="mqtt">MQTT 发布</option>
+                  <option value="kafka">Kafka 桥接</option>
+                  <option value="rabbitmq">RabbitMQ 桥接</option>
                   <option value="command">设备指令</option>
                   <option value="transform">变量转换</option>
                 </select>
@@ -1275,6 +1517,154 @@ export function RuleDesignerPage() {
                 </>
               )}
 
+              {selectedAction.type === 'kafka' && (
+                <>
+                  <div>
+                    <label className="label">Topic</label>
+                    <input
+                      className="input font-mono text-[12px]"
+                      value={selectedAction.topic}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          topic: event.target.value,
+                        })
+                      }
+                      placeholder="iot.events"
+                    />
+                  </div>
+                  <div>
+                    <label className="label">消息 Key（可选，支持模板）</label>
+                    <input
+                      className="input font-mono text-[12px]"
+                      value={selectedAction.key ?? ''}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          key: event.target.value,
+                        })
+                      }
+                      placeholder="{{device.deviceId}}"
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Payload 模板</label>
+                    <textarea
+                      className="input h-[80px] resize-y py-2 font-mono text-[11px]"
+                      value={selectedAction.payload ?? ''}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          payload: event.target.value,
+                        })
+                      }
+                      placeholder='{"device":"{{device.deviceId}}","value":{{value}}}'
+                    />
+                  </div>
+                  <div>
+                    <label className="label">失败重试次数（0-3）</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={0}
+                      max={3}
+                      value={selectedAction.retry ?? 0}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          retry: Math.min(3, Math.max(0, Number(event.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    需要配置 KAFKA_BROKERS；容器模式默认连接 kafka:9092。
+                  </p>
+                </>
+              )}
+
+              {selectedAction.type === 'rabbitmq' && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="label">队列（可选）</label>
+                      <input
+                        className="input font-mono text-[12px]"
+                        value={selectedAction.queue ?? ''}
+                        onChange={(event) =>
+                          updateAction(selected.index, {
+                            ...selectedAction,
+                            queue: event.target.value,
+                          })
+                        }
+                        placeholder="iot.events"
+                      />
+                    </div>
+                    <div>
+                      <label className="label">交换器（可选）</label>
+                      <input
+                        className="input font-mono text-[12px]"
+                        value={selectedAction.exchange ?? ''}
+                        onChange={(event) =>
+                          updateAction(selected.index, {
+                            ...selectedAction,
+                            exchange: event.target.value,
+                          })
+                        }
+                        placeholder="iot.topic"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="label">Routing Key（交换器模式）</label>
+                    <input
+                      className="input font-mono text-[12px]"
+                      value={selectedAction.routingKey ?? ''}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          routingKey: event.target.value,
+                        })
+                      }
+                      placeholder="device.{{device.deviceId}}"
+                    />
+                  </div>
+                  <div>
+                    <label className="label">Payload 模板</label>
+                    <textarea
+                      className="input h-[80px] resize-y py-2 font-mono text-[11px]"
+                      value={selectedAction.payload ?? ''}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          payload: event.target.value,
+                        })
+                      }
+                      placeholder='{"device":"{{device.deviceId}}","value":{{value}}}'
+                    />
+                  </div>
+                  <div>
+                    <label className="label">失败重试次数（0-3）</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={0}
+                      max={3}
+                      value={selectedAction.retry ?? 0}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          retry: Math.min(3, Math.max(0, Number(event.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    填写队列时直接投递（持久化队列）；仅填交换器时按 topic 交换器发布。需要配置 RABBITMQ_URL。
+                  </p>
+                </>
+              )}
+
               {selectedAction.type === 'transform' && (
                 <div>
                   <label className="label">变量映射（JSON）</label>
@@ -1425,6 +1815,46 @@ export function RuleDesignerPage() {
                   </Badge>
                 </div>
               ))}
+              {testResult.dag && testResult.dag.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[11px] text-slate-400">DAG 执行路径</div>
+                  {testResult.dag.map((node: RuleDagNodeResult, index: number) => (
+                    <div
+                      key={`${node.id}-${index}`}
+                      className="flex items-center justify-between gap-2 rounded-xs bg-mist-50 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="font-mono text-slate-600">{node.id}</span>
+                      <span className="flex items-center gap-2">
+                        {node.type === 'condition' && node.matched !== undefined && (
+                          <span className={node.matched ? 'text-teal-700' : 'text-coral-600'}>
+                            {node.matched ? '满足' : '不满足'}
+                          </span>
+                        )}
+                        {node.actionType && (
+                          <span className="text-slate-500">
+                            {actionTypeLabel[node.actionType] ?? node.actionType}
+                          </span>
+                        )}
+                        <Badge
+                          tone={
+                            node.status === 'executed'
+                              ? 'teal'
+                              : node.status === 'failed'
+                                ? 'coral'
+                                : 'slate'
+                          }
+                        >
+                          {node.status === 'executed'
+                            ? '执行'
+                            : node.status === 'failed'
+                              ? '失败'
+                              : '跳过'}
+                        </Badge>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <pre className="max-h-[150px] overflow-auto rounded-xs bg-mist-50 px-3 py-2 font-mono text-[11px] text-slate-600">
                 {JSON.stringify(testResult.actions, null, 2)}
               </pre>

@@ -26,9 +26,11 @@
     "@iotbase/types": "workspace:*",
     "@iotbase/utils": "workspace:*",
     "@scalar/hono-api-reference": "^0.9.0",
+    "amqplib": "^2.4.3",
     "dotenv": "^16.4.7",
     "hono": "^4.6.14",
     "jose": "^5.9.6",
+    "kafkajs": "^2.2.4",
     "mqtt": "^5.10.1",
     "pino": "^9.6.0",
     "zod": "^3.24.1"

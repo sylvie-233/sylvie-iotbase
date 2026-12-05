@@ -37,7 +37,7 @@
 
 | 路径 | 职责 |
 |---|---|
-| `scripts/docker-compose.yml` | 中间件（MySQL 8 + Redis 7 + EMQX 5 + TDengine 3）；`--profile apps` 额外提供 API / 控制台 / 模拟器容器，`init/` 下 SQL 首次启动自动执行 |
+| `scripts/docker-compose.yml` | 中间件（MySQL 8 + Redis 7 + EMQX 5 + TDengine 3）；`--profile apps` 额外提供 API / 控制台 / 模拟器容器，`--profile mq` 提供可选 RabbitMQ / Kafka（KRaft）；`init/` 下 SQL 首次启动自动执行 |
 | `scripts/emqx/emqx.conf` | EMQX 5 认证（HTTP 密码认证）与 ACL（HTTP 授权）配置 |
 | `iotbase-monorepo/apps/api` | Hono API。分层：`routes/` 用 `@hono/zod-openapi` 声明接口 → `controllers/` → `services/` → `sql/` 参数化 SQL。`mqtt/` 为接入与发布，`tsdb/` 为 TDengine 访问，`jobs/` 为定时任务 |
 | `iotbase-monorepo/apps/console` | React + Vite 管理控制台，Tailwind v4 + SWR + Zustand + ECharts |
@@ -67,6 +67,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 设备模拟器：<http://localhost:3002>
 - 后台巡检参数：`JOBS_ENABLED` / `DEVICE_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_TIMEOUT_SEC`（见 `apps/api/.env.example`）
 - MQTT 认证自检：`pwsh ./scripts/diagnose-mqtt.ps1`（容器 / EMQX 配置 / 日志 / 容器到宿主回调）或 `pnpm --filter @iotbase/api diagnose:mqtt`；Windows 控制台 UTF-8 由 `apps/api/scripts/console-utf8.mjs` 与 `manage.ps1` 处理
+- 可选消息桥接：`pwsh ./manage.ps1 mq`（RabbitMQ 5672/15672、Kafka 宿主机 29092 / 容器内 9092），规则动作配置 `KAFKA_BROKERS` / `RABBITMQ_URL` 后生效。
 - 容器化运行：`manage.ps1 stack` 等价于 `docker compose -f scripts/docker-compose.yml --profile apps up -d --build`；仅中间件模式与全栈模式共用数据卷，但端口互斥。
 
 ## 容器化约定
@@ -150,9 +151,9 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 规则 `iot_alarm_rule`：`threshold`（属性比较）/ `event`（物模型事件）/ `offline`（设备离线）；作用域支持产品、单设备、设备分组与标签（任一标签命中），阈值/事件规则必须指定产品，离线规则至少指定产品或设备。
 - 规则引擎字段：`conditions`（多条件，最多 10 个）、`condition_logic`（AND/OR）、`actions`（动作数组，最多 10 个）、`scope_tags`、`scope_group_id`、`for_seconds`（阈值条件持续秒数）、`hit_count`、`last_triggered_at`。旧规则无 `conditions` 时回退到 `identifier/operator/threshold`；无 `actions` 时默认创建告警。
 - 规则引擎订阅内部事件：属性上报用「最新值状态（内存 + 影子兜底）」评估阈值规则（未命中则清除同规则同设备的未清除告警并重置持续时间）、事件上报按事件标识/级别过滤后以事件参数评估条件、设备离线触发离线规则、设备上线自动清除离线告警。`for_seconds` 使用缓存键 `rule:sustain:{ruleId}:{devicePk}`，每个连续命中周期只执行一次动作。
-- 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、command（`commandService.sendService` / `setPropertyDesired`）、transform（`renderTransform` 模板映射写入本次执行的 `vars`，后续动作可用 `{{vars.key}}`；声明式，不执行任意代码）；每个动作可带 `when` 条件（动作级分支），不满足时跳过并在执行记录标记 `skipped`；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
+- 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、kafka / rabbitmq（`mq-bridge.service` 惰性连接，Kafka Topic+Key、RabbitMQ 队列或 Topic 交换器，支持重试；未配置 `KAFKA_BROKERS` / `RABBITMQ_URL` 时失败并记录）、command（`commandService.sendService` / `setPropertyDesired`）、transform（`renderTransform` 模板映射写入本次执行的 `vars`，后续动作可用 `{{vars.key}}`；声明式，不执行任意代码）；每个动作可带 `when` 条件（动作级分支），不满足时跳过并在执行记录标记 `skipped`；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
 - 规则调试 `POST /api/alarm-rules/{id}/test` 只评估条件与动作预览，无副作用；执行记录 `GET /api/alarm-rules/{id}/executions` 分页返回；规则详情 `GET /api/alarm-rules/{id}`。
-- 可视化编排：`graph` JSON 保存节点 id/type/position 与连线，仅用于布局；执行仍读取 conditions/actions。控制台 `/alarms/designer` 使用 `@xyflow/react` 画布（触发源 → 条件 → 动作），支持拖拽、节点配置、保存与调试，需 `alarm:manage`。
+- 可视化编排：`graph` JSON 保存节点 id/type/position、连线与 `dag` 标记。`dag=true` 时由 `rule-engine.ts` 的 `buildRuleDag` 校验并按连线执行：条件节点 `sourceHandle=true/false` 走满足/不满足出口，多出边并行、多入边单次执行（汇聚），环/未知节点保存时拒绝；条件未命中走 false 出口且仅在状态边沿执行一次。历史 `graph` 无 `dag` 标记时仍按 conditions/actions 线性执行。控制台 `/alarms/designer` 使用 `@xyflow/react` 画布，条件节点带双出口，支持拖拽连线、重置连线、节点配置、调试路径展示，需 `alarm:manage`。
 - 版本与指标：`iot_rule_version` 在每次创建/更新后保存规则快照（`INSERT ... SELECT MAX(version)+1`，唯一键冲突重试）；`GET /{id}/versions`、`POST /{id}/rollback`（以快照更新并生成新版本）；`GET /{id}/stats` 返回命中次数、近 7 天执行趋势与最近 500 条执行记录的动作成功/失败统计。
 - 收敛：同一规则 + 同一设备存在 `active/acknowledged` 告警时只累加 `event_count` 与 `last_at`，不重复建单；告警级别 `critical/major/minor/info`。
 - 静默窗口：告警清除后 `silence_minutes` 分钟内再次触发时重新打开同一条记录（status=active、次数 +1、清空确认/清除信息），不新建记录、不重复推送；0 表示关闭。

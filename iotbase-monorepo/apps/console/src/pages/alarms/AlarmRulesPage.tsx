@@ -86,6 +86,8 @@ const actionLabel: Record<string, string> = {
   notify: '通知',
   http: 'HTTP',
   mqtt: 'MQTT',
+  kafka: 'Kafka',
+  rabbitmq: 'RabbitMQ',
   command: '指令',
   transform: '转换',
 };
@@ -558,7 +560,7 @@ function RuleFormModal({
                 placeholder='[{"type":"alarm"},{"type":"http","url":"https://example.com/hook"}]'
               />
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                支持 alarm / notify / http / mqtt / command；留空数组时默认触发告警。
+                支持 alarm / notify / http / mqtt / kafka / rabbitmq / command / transform；留空数组时默认触发告警。
               </p>
             </div>
           </div>

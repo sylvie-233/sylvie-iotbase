@@ -46,6 +46,23 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     when: ruleConditionSchema.optional(),
   }),
   z.object({
+    type: z.literal('kafka'),
+    topic: z.string().min(1).max(200),
+    key: z.string().max(200).optional(),
+    payload: z.string().max(4000).optional(),
+    retry: z.number().int().min(0).max(3).optional(),
+    when: ruleConditionSchema.optional(),
+  }),
+  z.object({
+    type: z.literal('rabbitmq'),
+    exchange: z.string().max(128).optional(),
+    routingKey: z.string().max(200).optional(),
+    queue: z.string().max(200).optional(),
+    payload: z.string().max(4000).optional(),
+    retry: z.number().int().min(0).max(3).optional(),
+    when: ruleConditionSchema.optional(),
+  }),
+  z.object({
     type: z.literal('command'),
     kind: z.enum(['service', 'property-set']),
     identifier: z.string().max(64).optional(),
@@ -92,8 +109,10 @@ export const alarmRuleInputSchema = z.object({
           id: z.string().max(64),
           source: z.string().max(64),
           target: z.string().max(64),
+          sourceHandle: z.string().max(16).nullish(),
         }),
       ),
+      dag: z.boolean().optional(),
     })
     .nullish(),
 });

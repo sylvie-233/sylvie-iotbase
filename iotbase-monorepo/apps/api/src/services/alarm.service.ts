@@ -8,6 +8,7 @@ import type {
   RuleAction,
   RuleCondition,
   RuleConditionLogic,
+  RuleDagNodeResult,
   RuleExecutionItem,
   RuleGraph,
   RuleStats,
@@ -71,15 +72,19 @@ import { publishDownlink } from '../mqtt/ingest.js';
 import { commandService } from './command.service.js';
 import { deviceService } from './device.service.js';
 import { deviceGroupService } from './device-group.service.js';
+import { mqBridgeService } from './mq-bridge.service.js';
 import { notifyChannelService } from './notify-channel.service.js';
 import { productService } from './product.service.js';
 import {
+  buildRuleDag,
   describeConditions,
   evaluateConditions,
   hasAlarmAction,
   renderTemplate,
   renderTransform,
   ruleScopeMatches,
+  validateRuleDag,
+  type RuleDag,
 } from './rule-engine.js';
 
 const log = moduleLogger('alarm');
@@ -343,6 +348,29 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           when: sanitizeActionWhen(action.when),
         });
         break;
+      case 'kafka':
+        if (!action.topic) break;
+        actions.push({
+          type: 'kafka',
+          topic: action.topic.slice(0, 200),
+          key: action.key?.slice(0, 200),
+          payload: action.payload?.slice(0, 4000),
+          retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
+          when: sanitizeActionWhen(action.when),
+        });
+        break;
+      case 'rabbitmq':
+        if (!action.queue && !action.exchange) break;
+        actions.push({
+          type: 'rabbitmq',
+          exchange: action.exchange?.slice(0, 128),
+          routingKey: action.routingKey?.slice(0, 200),
+          queue: action.queue?.slice(0, 200),
+          payload: action.payload?.slice(0, 4000),
+          retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
+          when: sanitizeActionWhen(action.when),
+        });
+        break;
       case 'transform':
         actions.push({
           type: 'transform',
@@ -376,10 +404,16 @@ function sanitizeTags(raw: string[] | undefined): string[] {
   return [...new Set((raw ?? []).map((tag) => tag.trim()).filter(Boolean))].slice(0, 20);
 }
 
-function normalizeGraph(graph: RuleGraph | null | undefined): string | null {
+function normalizeGraph(
+  graph: RuleGraph | null | undefined,
+  conditionCount: number,
+  actionCount: number,
+): string | null {
   if (graph === null || graph === undefined) return null;
   const serialized = JSON.stringify(graph);
   if (serialized.length > 100_000) throw badRequest('可视化布局数据过大');
+  const dagError = validateRuleDag(graph, conditionCount, actionCount);
+  if (dagError) throw badRequest(dagError);
   return serialized;
 }
 
@@ -445,7 +479,7 @@ class AlarmService {
       scopeTags: scopeTags.length > 0 ? JSON.stringify(scopeTags) : null,
       scopeGroupId,
       forSeconds: input.ruleType === 'threshold' ? clampForSeconds(input.forSeconds, 0) : 0,
-      graph: normalizeGraph(input.graph),
+      graph: normalizeGraph(input.graph, conditions.length, actions.length),
       createdBy: operatorId,
       at,
     });
@@ -513,7 +547,7 @@ class AlarmService {
         forSeconds,
         graph:
           input.graph !== undefined
-            ? normalizeGraph(input.graph)
+            ? normalizeGraph(input.graph, conditions.length, actions.length)
             : (() => {
                 const existingGraph = parseJson<RuleGraph | null>(existing.graph, null);
                 return existingGraph ? JSON.stringify(existingGraph) : null;
@@ -721,18 +755,109 @@ class AlarmService {
       rule.conditionLogic,
       input.params,
     );
+    const previewActions =
+      rule.actions.length > 0 ? rule.actions : [{ type: 'alarm' as const }];
+    const graph = parseJson<RuleGraph | null>(rule.graph, null);
+    const { dag } = buildRuleDag(graph);
+    if (dag) {
+      const plan = this.planDag(dag, conditions, previewActions, input.params);
+      return {
+        matched,
+        conditionLogic: rule.conditionLogic,
+        conditions: results,
+        actions: plan.actions,
+        detail: {
+          triggerType: rule.ruleType,
+          params: input.params,
+          device: { id: device.id, deviceId: device.deviceId, name: device.deviceName },
+          dag: plan.nodes,
+        },
+        dag: plan.nodes,
+      };
+    }
 
     return {
       matched,
       conditionLogic: rule.conditionLogic,
       conditions: results,
-      actions: rule.actions.length > 0 ? rule.actions : [{ type: 'alarm' }],
+      actions: previewActions,
       detail: {
         triggerType: rule.ruleType,
         params: input.params,
         device: { id: device.id, deviceId: device.deviceId, name: device.deviceName },
       },
     };
+  }
+
+  /** 调试用 DAG 预览：不执行动作，只返回节点路径与将被执行的动作 */
+  private planDag(
+    dag: RuleDag,
+    conditions: RuleCondition[],
+    actions: RuleAction[],
+    source: Record<string, unknown>,
+  ): { nodes: RuleDagNodeResult[]; actions: RuleAction[] } {
+    const nodes: RuleDagNodeResult[] = [];
+    const selected: RuleAction[] = [];
+    const visited = new Set<string>();
+
+    function runOutgoing(nodeId: string, handle: 'true' | 'false' | null): void {
+      const edges = (dag.outgoing.get(nodeId) ?? []).filter(
+        (edge) => handle === null || edge.handle === handle,
+      );
+      for (const edge of edges) runNode(edge.target);
+    }
+
+    function runNode(nodeId: string): void {
+      if (visited.has(nodeId)) return;
+      visited.add(nodeId);
+      const node = dag.nodes.get(nodeId);
+      if (!node) return;
+      if (node.type === 'trigger') {
+        nodes.push({ id: nodeId, type: 'trigger', status: 'executed' });
+        runOutgoing(nodeId, null);
+        return;
+      }
+      if (node.type === 'condition') {
+        const condition = conditions[node.conditionIndex ?? -1];
+        if (!condition) {
+          nodes.push({ id: nodeId, type: 'condition', status: 'skipped' });
+          return;
+        }
+        const { matched } = evaluateConditions([condition], 'AND', source);
+        nodes.push({ id: nodeId, type: 'condition', status: 'executed', matched });
+        runOutgoing(nodeId, matched ? 'true' : 'false');
+        return;
+      }
+      const action = actions[node.actionIndex ?? -1];
+      if (!action) {
+        nodes.push({ id: nodeId, type: 'action', status: 'skipped' });
+        return;
+      }
+      if (action.when) {
+        const gate = evaluateConditions([action.when], 'AND', source);
+        if (!gate.matched) {
+          nodes.push({
+            id: nodeId,
+            type: 'action',
+            status: 'skipped',
+            actionType: action.type,
+          });
+          runOutgoing(nodeId, null);
+          return;
+        }
+      }
+      selected.push(action);
+      nodes.push({
+        id: nodeId,
+        type: 'action',
+        status: 'executed',
+        actionType: action.type,
+      });
+      runOutgoing(nodeId, null);
+    }
+
+    runNode(dag.triggerId);
+    return { nodes, actions: selected };
   }
 
   async listRecords(query: AlarmRecordListQuery): Promise<Paginated<AlarmRecordItem>> {
@@ -1052,6 +1177,10 @@ class AlarmService {
     const conditions = triggerType === 'offline' ? [] : ruleRuntimeConditions(rule);
     const logic: RuleConditionLogic = rule.condition_logic === 'OR' ? 'OR' : 'AND';
     const { matched, results } = evaluateConditions(conditions, logic, source);
+    const graph = parseJson<RuleGraph | null>(rule.graph, null);
+    const dagMode = buildRuleDag(graph).dag !== null;
+    const stateKey = `rule:dag:state:${rule.id}:${device.id}`;
+    const wasMatched = dagMode ? await cache.getJson<boolean>(stateKey) : null;
 
     if (!matched) {
       if (triggerType === 'threshold') {
@@ -1060,14 +1189,22 @@ class AlarmService {
           await this.clearThresholdAlarm(rule, device);
         }
       }
+      if (dagMode) {
+        await cache.setJson(stateKey, false, 86_400);
+        // 仅在「匹配 → 不匹配」的边沿执行一次不满足分支，避免恢复后每次上报都触发
+        if (wasMatched === true) {
+          await this.executeActions(rule, device, triggerType, source, results, logic, false);
+        }
+      }
       return;
     }
 
+    if (dagMode) await cache.setJson(stateKey, true, 86_400);
     if (triggerType === 'threshold' && !(await this.passesSustain(rule, device))) {
       return;
     }
 
-    await this.executeActions(rule, device, triggerType, source, results, logic);
+    await this.executeActions(rule, device, triggerType, source, results, logic, true);
   }
 
   private async executeActions(
@@ -1077,7 +1214,37 @@ class AlarmService {
     source: Record<string, unknown>,
     results: ReturnType<typeof evaluateConditions>['results'],
     logic: RuleConditionLogic,
+    matched = true,
   ): Promise<void> {
+    const graph = parseJson<RuleGraph | null>(rule.graph, null);
+    const { dag, error } = buildRuleDag(graph);
+    if (dag) {
+      const outcome = await this.executeDag(
+        rule,
+        device,
+        triggerType,
+        source,
+        results,
+        logic,
+        dag,
+      );
+      await this.recordExecution(
+        rule,
+        device,
+        triggerType,
+        source,
+        results,
+        logic,
+        outcome.actionResults,
+        outcome.nodeResults,
+        matched,
+      );
+      return;
+    }
+    if (error) {
+      log.warn({ rule: rule.name, error }, '规则 DAG 数据无效，回退到线性执行');
+    }
+
     const actions = this.runtimeActions(rule);
     const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> = [];
     const vars: Record<string, unknown> = {};
@@ -1100,10 +1267,148 @@ class AlarmService {
       }
     }
 
+    await this.recordExecution(
+      rule,
+      device,
+      triggerType,
+      source,
+      results,
+      logic,
+      actionResults,
+      undefined,
+      matched,
+    );
+  }
+
+  /** 按 DAG 连线执行：条件节点走满足/不满足出口，多出口并行，汇聚节点只执行一次 */
+  private async executeDag(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+    dag: RuleDag,
+  ): Promise<{
+    actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }>;
+    nodeResults: RuleDagNodeResult[];
+  }> {
+    const actions = this.runtimeActions(rule);
+    const conditions = ruleRuntimeConditions(rule);
+    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> = [];
+    const nodeResults: RuleDagNodeResult[] = [];
+    const vars: Record<string, unknown> = {};
+    const executed = new Set<string>();
+    const service = this;
+
+    async function runOutgoing(nodeId: string, handle: 'true' | 'false' | null): Promise<void> {
+      const edges = (dag.outgoing.get(nodeId) ?? []).filter(
+        (edge) => handle === null || edge.handle === handle,
+      );
+      await Promise.allSettled(edges.map((edge) => runNode(edge.target)));
+    }
+
+    async function runNode(nodeId: string): Promise<void> {
+      if (executed.has(nodeId)) return;
+      executed.add(nodeId);
+      const node = dag.nodes.get(nodeId);
+      if (!node) return;
+      if (node.type === 'trigger') {
+        nodeResults.push({ id: nodeId, type: 'trigger', status: 'executed' });
+        await runOutgoing(nodeId, null);
+        return;
+      }
+      if (node.type === 'condition') {
+        const condition = conditions[node.conditionIndex ?? -1];
+        if (!condition) {
+          nodeResults.push({ id: nodeId, type: 'condition', status: 'skipped' });
+          return;
+        }
+        const { matched: conditionMatched } = evaluateConditions([condition], 'AND', source);
+        nodeResults.push({
+          id: nodeId,
+          type: 'condition',
+          status: 'executed',
+          matched: conditionMatched,
+        });
+        await runOutgoing(nodeId, conditionMatched ? 'true' : 'false');
+        return;
+      }
+      const action = actions[node.actionIndex ?? -1];
+      if (!action) {
+        nodeResults.push({ id: nodeId, type: 'action', status: 'skipped' });
+        return;
+      }
+      if (action.when) {
+        const gate = evaluateConditions([action.when], 'AND', source);
+        if (!gate.matched) {
+          actionResults.push({ type: action.type, ok: true, skipped: true });
+          nodeResults.push({
+            id: nodeId,
+            type: 'action',
+            status: 'skipped',
+            actionType: action.type,
+          });
+          await runOutgoing(nodeId, null);
+          return;
+        }
+      }
+      try {
+        await service.executeAction(
+          rule,
+          device,
+          action,
+          triggerType,
+          source,
+          results,
+          logic,
+          vars,
+        );
+        actionResults.push({ type: action.type, ok: true });
+        nodeResults.push({
+          id: nodeId,
+          type: 'action',
+          status: 'executed',
+          actionType: action.type,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        actionResults.push({ type: action.type, ok: false, error: message });
+        nodeResults.push({
+          id: nodeId,
+          type: 'action',
+          status: 'failed',
+          actionType: action.type,
+          error: message,
+        });
+        log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
+      }
+      await runOutgoing(nodeId, null);
+    }
+
+    await runNode(dag.triggerId);
+    return { actionResults, nodeResults };
+  }
+
+  /** 写出执行记录（按规则+设备 5 秒节流） */
+  private async recordExecution(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+    actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }>,
+    dagNodes: RuleDagNodeResult[] | undefined,
+    matched: boolean,
+  ): Promise<void> {
     const at = nowDateTime();
     try {
-      const hitFragment = sqlIncrementRuleHit(rule.id, at);
-      await db.execute(hitFragment.sql, hitFragment.params);
+      // 不满足分支仅用于恢复动作，不计入规则命中次数
+      if (matched) {
+        const hitFragment = sqlIncrementRuleHit(rule.id, at);
+        await db.execute(hitFragment.sql, hitFragment.params);
+      }
 
       // 执行记录按规则+设备 5 秒节流，避免持续命中时记录表膨胀
       const logKey = `${rule.id}:${device.id}`;
@@ -1116,9 +1421,15 @@ class AlarmService {
           devicePk: device.id,
           deviceId: device.deviceId,
           triggerType,
-          matched: 1,
-          detail: { triggerType, source, conditions: results, logic },
-          actions,
+          matched: matched ? 1 : 0,
+          detail: {
+            triggerType,
+            source,
+            conditions: results,
+            logic,
+            ...(dagNodes ? { dag: dagNodes } : {}),
+          },
+          actions: this.runtimeActions(rule),
           actionResult: actionResults,
           at,
         });
@@ -1127,6 +1438,28 @@ class AlarmService {
     } catch (error) {
       log.warn({ err: error, rule: rule.name }, '规则执行记录写入失败');
     }
+  }
+
+  private async retrySend(
+    action: { retry?: number },
+    label: string,
+    send: () => Promise<void>,
+  ): Promise<void> {
+    const attempts = 1 + Math.min(3, Math.max(0, Number(action.retry) || 0));
+    let lastError: unknown;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        await send();
+        return;
+      } catch (error) {
+        lastError = error;
+        if (attempt < attempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+        }
+      }
+    }
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(`${label} 发送失败：${message}`);
   }
 
   private async executeAction(
@@ -1256,6 +1589,43 @@ class AlarmService {
           }
           if (lastError) throw lastError;
         }
+        break;
+      }
+      case 'kafka': {
+        const topic = renderTemplate(action.topic, context);
+        const key = action.key ? renderTemplate(action.key, context) : undefined;
+        const payload = action.payload
+          ? renderTemplate(action.payload, context)
+          : JSON.stringify({
+              rule: context.rule,
+              device: context.device,
+              params: source,
+              conditions: results,
+              occurredAt: at,
+            });
+        await this.retrySend(action, 'Kafka', () =>
+          mqBridgeService.publishKafka({ topic, key, payload }),
+        );
+        break;
+      }
+      case 'rabbitmq': {
+        const exchange = action.exchange ? renderTemplate(action.exchange, context) : undefined;
+        const routingKey = action.routingKey
+          ? renderTemplate(action.routingKey, context)
+          : undefined;
+        const queue = action.queue ? renderTemplate(action.queue, context) : undefined;
+        const payload = action.payload
+          ? renderTemplate(action.payload, context)
+          : JSON.stringify({
+              rule: context.rule,
+              device: context.device,
+              params: source,
+              conditions: results,
+              occurredAt: at,
+            });
+        await this.retrySend(action, 'RabbitMQ', () =>
+          mqBridgeService.publishRabbit({ exchange, routingKey, queue, payload }),
+        );
         break;
       }
       case 'transform': {

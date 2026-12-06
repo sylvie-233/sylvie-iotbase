@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ProductDetail, ProductStatus } from '@iotbase/types';
 import { apiRequest, ApiError } from '@/lib/api';
 import { Modal } from '@/components/ui/Modal';
@@ -34,9 +34,17 @@ export function ProductFormModal({
   const [form, setForm] = useState<ProductFormState>(emptyForm);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const initializedKey = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKey.current = null;
+      return;
+    }
+    // 只在本弹窗打开或切换产品时初始化，避免 SWR 后台重新校验重置正在输入的内容
+    const key = product ? `edit:${product.id}` : 'create';
+    if (initializedKey.current === key) return;
+    initializedKey.current = key;
     setError(null);
     setForm(
       product
@@ -104,7 +112,12 @@ export function ProductFormModal({
           <button className="btn btn-ghost" onClick={onClose} disabled={submitting}>
             取消
           </button>
-          <button className="btn btn-primary" form="product-form" type="submit" disabled={submitting}>
+          <button
+            className="btn btn-primary"
+            form="product-form"
+            type="submit"
+            disabled={submitting}
+          >
             {submitting ? '保存中…' : '保存'}
           </button>
         </>

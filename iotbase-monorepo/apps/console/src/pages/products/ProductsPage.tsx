@@ -33,7 +33,7 @@ export function ProductsPage() {
   if (keyword) query.set('keyword', keyword);
   if (status) query.set('status', status);
 
-  const { data, isLoading, mutate } = useSWR<Paginated<ProductDetail>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<ProductDetail>>(
     `/products?${query.toString()}`,
     fetcher,
   );
@@ -100,6 +100,7 @@ export function ProductsPage() {
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="搜索产品名称或 ProductKey"
+                aria-label="搜索产品"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -113,6 +114,7 @@ export function ProductsPage() {
               setStatus(event.target.value);
               setPage(1);
             }}
+            aria-label="筛选产品状态"
           >
             <option value="">全部状态</option>
             <option value="dev">开发中</option>
@@ -142,7 +144,19 @@ export function ProductsPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && (data?.list.length ?? 0) === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      产品加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && (data?.list.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={7}>
                     <EmptyState
@@ -226,12 +240,7 @@ export function ProductsPage() {
           </table>
         </div>
 
-        <Pagination
-          page={page}
-          pageSize={PAGE_SIZE}
-          total={data?.total ?? 0}
-          onChange={setPage}
-        />
+        <Pagination page={page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onChange={setPage} />
       </div>
 
       <ProductFormModal

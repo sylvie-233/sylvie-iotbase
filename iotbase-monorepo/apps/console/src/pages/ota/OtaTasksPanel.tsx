@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { Plus, RotateCcw, Search, XCircle } from 'lucide-react';
 import type { FirmwareItem, OtaTaskDetail, OtaTaskSummary, Paginated } from '@iotbase/types';
@@ -41,10 +41,28 @@ export function OtaTasksPanel({ canManage }: { canManage: boolean }) {
   // 保持引用稳定，避免创建任务弹窗的初始化 effect 反复重置表单
   const firmwares = useMemo(() => firmwareData?.list ?? [], [firmwareData]);
 
+  // 回滚目标固件：包含已归档固件，便于选择历史版本
+  const { data: allFirmwareData } = useSWR<Paginated<FirmwareItem>>(
+    '/ota/firmwares?pageSize=200',
+    fetcher,
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [action, setAction] = useState<{ type: TaskAction; task: OtaTaskSummary } | null>(null);
+  const [rollbackFirmwareId, setRollbackFirmwareId] = useState('');
   const [acting, setActing] = useState(false);
+
+  // 每次打开操作弹窗都重置回滚固件选择，避免带入上一个任务的产品固件
+  useEffect(() => {
+    setRollbackFirmwareId('');
+  }, [action?.type, action?.task.id]);
+
+  const rollbackOptions = useMemo(() => {
+    if (!action || action.type !== 'rollback') return [];
+    return (allFirmwareData?.list ?? []).filter(
+      (item) => item.productId === action.task.productId && item.id !== action.task.firmwareId,
+    );
+  }, [allFirmwareData, action]);
 
   async function handleAction() {
     if (!action) return;
@@ -59,7 +77,7 @@ export function OtaTasksPanel({ canManage }: { canManage: boolean }) {
       } else {
         const task = await apiRequest<OtaTaskDetail>(`/ota/tasks/${action.task.id}/rollback`, {
           method: 'POST',
-          body: {},
+          body: rollbackFirmwareId ? { firmwareId: Number(rollbackFirmwareId) } : {},
         });
         toast('回滚任务已创建');
         setDetailId(task.id);
@@ -264,15 +282,45 @@ export function OtaTasksPanel({ canManage }: { canManage: boolean }) {
         open={action !== null}
         title={action ? ACTION_TEXT[action.type].title : '确认操作'}
         description={
-          action?.type === 'rollback'
-            ? `将基于「${action.task.name}」中升级成功的设备创建回滚任务，默认回到设备升级前的固件版本。`
-            : `确认对任务「${action?.task.name ?? ''}」执行该操作？`
+          action?.type === 'rollback' ? (
+            <div className="space-y-2">
+              <p>
+                将基于「{action.task.name}
+                」中升级成功的设备创建回滚任务。默认回到设备升级前记录的版本；
+                若历史版本未记录，请手动选择同一产品的其他固件。
+              </p>
+              <select
+                className="input h-8"
+                value={rollbackFirmwareId}
+                onChange={(event) => setRollbackFirmwareId(event.target.value)}
+                aria-label="回滚目标固件"
+              >
+                <option value="">自动（设备升级前版本）</option>
+                {rollbackOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    v{item.version} · {item.title}
+                    {item.status !== 'active' ? '（已归档）' : ''}
+                  </option>
+                ))}
+              </select>
+              {rollbackOptions.length === 0 && (
+                <p className="text-[11px] text-slate-400">
+                  该产品没有其他固件记录，将使用设备升级前的版本。
+                </p>
+              )}
+            </div>
+          ) : (
+            `确认对任务「${action?.task.name ?? ''}」执行该操作？`
+          )
         }
         confirmText={action ? ACTION_TEXT[action.type].confirm : '确认'}
         danger={action ? ACTION_TEXT[action.type].danger : false}
         loading={acting}
         onConfirm={() => void handleAction()}
-        onClose={() => setAction(null)}
+        onClose={() => {
+          setAction(null);
+          setRollbackFirmwareId('');
+        }}
       />
     </div>
   );

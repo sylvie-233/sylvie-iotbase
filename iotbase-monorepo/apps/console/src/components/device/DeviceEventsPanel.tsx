@@ -15,10 +15,7 @@ const RANGES = [
 
 type RangeKey = (typeof RANGES)[number]['key'];
 
-const levelMeta: Record<
-  string,
-  { label: string; tone: 'teal' | 'amber' | 'coral' | 'slate' }
-> = {
+const levelMeta: Record<string, { label: string; tone: 'teal' | 'amber' | 'coral' | 'slate' }> = {
   info: { label: '信息', tone: 'teal' },
   warn: { label: '警告', tone: 'amber' },
   error: { label: '错误', tone: 'coral' },
@@ -52,10 +49,7 @@ export function DeviceEventsPanel({
   const [expanded, setExpanded] = useState<string | null>(null);
   const pageSize = compact ? 5 : 20;
 
-  const { data: model } = useSWR<ThingModel>(
-    `/products/${device.productId}/thing-model`,
-    fetcher,
-  );
+  const { data: model } = useSWR<ThingModel>(`/products/${device.productId}/thing-model`, fetcher);
 
   const query = new URLSearchParams({
     page: String(page),
@@ -156,7 +150,7 @@ export function DeviceEventsPanel({
         <EmptyState
           icon={<Activity size={16} />}
           title="暂无事件"
-          description="设备向 BASE/thing/event/{eventId}/post 上报事件后，这里会展示历史记录。"
+          description={`设备向 iot/${device.productKey}/${device.deviceId}/thing/event/{eventId}/post 上报事件后，这里会展示历史记录。`}
         />
       ) : (
         <ul className="divide-y divide-mist-100">
@@ -174,9 +168,7 @@ export function DeviceEventsPanel({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-medium text-ink-900">{event.name}</span>
-                      <span className="font-mono text-[11px] text-slate-400">
-                        {event.eventId}
-                      </span>
+                      <span className="font-mono text-[11px] text-slate-400">{event.eventId}</span>
                       <Badge tone={meta.tone}>{meta.label}</Badge>
                     </div>
                     <div className="mt-0.5 font-mono text-[11px] text-slate-400">

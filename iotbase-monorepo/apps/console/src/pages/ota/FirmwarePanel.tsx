@@ -2,37 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import useSWR from 'swr';
 import { Download, Search, Trash2, UploadCloud } from 'lucide-react';
 import type { FirmwareItem, Paginated, ProductDetail } from '@iotbase/types';
-import { apiRequest, ApiError, fetcher, getToken } from '@/lib/api';
+import { apiRequest, apiUpload, ApiError, fetcher } from '@/lib/api';
 import { Badge, EmptyState } from '@/components/ui/Badge';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
 import { formatBytes } from './meta';
-
-interface FirmwareEnvelope {
-  code: number;
-  message: string;
-  data: FirmwareItem;
-}
-
-async function uploadFirmware(form: FormData): Promise<FirmwareItem> {
-  const token = getToken();
-  const response = await fetch('/api/ota/firmwares', {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    body: form,
-  });
-  let envelope: FirmwareEnvelope | null = null;
-  try {
-    envelope = (await response.json()) as FirmwareEnvelope;
-  } catch {
-    throw new ApiError(`上传失败（HTTP ${response.status}）`, -1, response.status);
-  }
-  if (!response.ok || !envelope || envelope.code !== 200) {
-    throw new ApiError(envelope?.message || '上传失败', envelope?.code ?? -1, response.status);
-  }
-  return envelope.data;
-}
 
 function UploadFirmwareModal({
   open,
@@ -82,7 +57,7 @@ function UploadFirmwareModal({
       form.set('title', title.trim());
       form.set('description', description.trim());
       form.set('file', file);
-      await uploadFirmware(form);
+      await apiUpload<FirmwareItem>('/ota/firmwares', form);
       toast('固件已上传');
       onUploaded();
       onClose();

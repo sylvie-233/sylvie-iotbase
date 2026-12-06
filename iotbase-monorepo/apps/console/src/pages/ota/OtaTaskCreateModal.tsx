@@ -40,7 +40,12 @@ export function OtaTaskCreateModal({
 
   const firmware = firmwares.find((item) => String(item.id) === firmwareId);
 
-  const { data: devicesData, isLoading: devicesLoading } = useSWR<Paginated<DeviceItem>>(
+  const {
+    data: devicesData,
+    isLoading: devicesLoading,
+    error: devicesError,
+    mutate: mutateDevices,
+  } = useSWR<Paginated<DeviceItem>>(
     open && firmware ? `/devices?productId=${firmware.productId}&pageSize=200` : null,
     fetcher,
   );
@@ -118,7 +123,7 @@ export function OtaTaskCreateModal({
             className="btn btn-primary"
             form="ota-task-form"
             type="submit"
-            disabled={submitting}
+            disabled={submitting || firmwares.length === 0}
           >
             {submitting ? '创建中…' : '创建并下发'}
           </button>
@@ -231,7 +236,16 @@ export function OtaTaskCreateModal({
                   </div>
                 </div>
                 <div className="max-h-[240px] overflow-y-auto rounded-xs border border-mist-200">
-                  {devicesLoading ? (
+                  {devicesError ? (
+                    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+                      <p className="text-[12px] text-coral-600">
+                        设备加载失败：{devicesError.message}
+                      </p>
+                      <button className="btn btn-ghost h-7" onClick={() => void mutateDevices()}>
+                        重试
+                      </button>
+                    </div>
+                  ) : devicesLoading ? (
                     <div className="px-4 py-8 text-center text-[12px] text-slate-400">
                       正在加载设备…
                     </div>
@@ -265,13 +279,13 @@ export function OtaTaskCreateModal({
                 </div>
               </div>
             )}
-
-            {error && (
-              <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
-                {error}
-              </div>
-            )}
           </>
+        )}
+
+        {error && (
+          <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
+            {error}
+          </div>
         )}
       </form>
     </Modal>

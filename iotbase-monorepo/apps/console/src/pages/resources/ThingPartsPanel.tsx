@@ -53,12 +53,15 @@ function ExtractPartsModal({
   const [category, setCategory] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const { data: model, isLoading } = useSWR<ThingModel>(
-    open && productId ? `/products/${productId}/thing-model` : null,
-    fetcher,
-  );
+  const {
+    data: model,
+    isLoading,
+    error: modelError,
+    mutate: mutateModel,
+  } = useSWR<ThingModel>(open && productId ? `/products/${productId}/thing-model` : null, fetcher);
 
   useEffect(() => {
     if (!open) return;
@@ -66,6 +69,7 @@ function ExtractPartsModal({
     setCategory('');
     setSelected(new Set());
     setError(null);
+    setNotice(null);
   }, [open, products]);
 
   useEffect(() => {
@@ -147,13 +151,20 @@ function ExtractPartsModal({
         method: 'POST',
         body: { items },
       });
-      toast(
-        `已导入 ${result.created.length} 个部件${
-          result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 个重复项` : ''
-        }`,
-      );
       onImported();
-      onClose();
+      if (result.skipped.length > 0) {
+        // 部分成功时保留弹窗，列出冲突/非法原因
+        setNotice(
+          `已导入 ${result.created.length} 个部件，跳过 ${result.skipped.length} 个：` +
+            result.skipped
+              .slice(0, 6)
+              .map((item) => `${item.identifier}（${item.reason}）`)
+              .join('；'),
+        );
+      } else {
+        toast(`已导入 ${result.created.length} 个部件`);
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '导入失败');
     } finally {
@@ -177,7 +188,7 @@ function ExtractPartsModal({
             className="btn btn-primary"
             form="extract-parts-form"
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !model || selected.size === 0}
           >
             {submitting ? '导入中…' : `导入 ${selected.size} 个部件`}
           </button>
@@ -235,7 +246,14 @@ function ExtractPartsModal({
         </div>
 
         <div className="max-h-[320px] overflow-y-auto rounded-xs border border-mist-200">
-          {isLoading ? (
+          {modelError ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+              <p className="text-[12px] text-coral-600">物模型加载失败：{modelError.message}</p>
+              <button className="btn btn-ghost h-7" onClick={() => void mutateModel()}>
+                重试
+              </button>
+            </div>
+          ) : isLoading ? (
             <div className="px-4 py-8 text-center text-[12px] text-slate-400">正在加载物模型…</div>
           ) : entries.length === 0 ? (
             <div className="px-4 py-8 text-center text-[12px] text-slate-400">
@@ -263,6 +281,12 @@ function ExtractPartsModal({
             </ul>
           )}
         </div>
+
+        {notice && (
+          <div className="rounded-xs border border-amber-100 bg-amber-100/40 px-3 py-2 text-[12px] leading-relaxed text-amber-700">
+            {notice}
+          </div>
+        )}
 
         {error && (
           <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">

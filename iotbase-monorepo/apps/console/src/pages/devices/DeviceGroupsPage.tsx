@@ -111,11 +111,9 @@ function GroupFormModal({
 
 export function DeviceGroupsPage() {
   const canUpdate = usePermission()('device:update');
-  const { data, isLoading, error, mutate } = useSWR<DeviceGroupItem[]>(
-    '/device-groups',
-    fetcher,
-    { refreshInterval: 15_000 },
-  );
+  const { data, isLoading, error, mutate } = useSWR<DeviceGroupItem[]>('/device-groups', fetcher, {
+    refreshInterval: 15_000,
+  });
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DeviceGroupItem | null>(null);
@@ -151,9 +149,7 @@ export function DeviceGroupsPage() {
             <span>/</span>
             <span>设备分组</span>
           </div>
-          <h1 className="mt-1.5 text-[20px] font-semibold tracking-tight text-ink-900">
-            设备分组
-          </h1>
+          <h1 className="mt-1.5 text-[20px] font-semibold tracking-tight text-ink-900">设备分组</h1>
           <p className="mt-1 text-[13px] text-slate-600">
             按业务、区域或产线组织设备，用于筛选、批量设置分组与分组统计。
           </p>
@@ -178,7 +174,7 @@ export function DeviceGroupsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3">
         <div className="panel px-4 py-3">
           <div className="text-[11px] text-slate-400">分组数量</div>
           <div className="mt-1 text-[18px] font-semibold text-ink-900">{groups.length}</div>
@@ -199,9 +195,7 @@ export function DeviceGroupsPage() {
           </button>
         </div>
       ) : isLoading && !data ? (
-        <div className="panel px-4 py-12 text-center text-[13px] text-slate-400">
-          正在加载分组…
-        </div>
+        <div className="panel px-4 py-12 text-center text-[13px] text-slate-400">正在加载分组…</div>
       ) : groups.length === 0 ? (
         <div className="panel">
           <EmptyState

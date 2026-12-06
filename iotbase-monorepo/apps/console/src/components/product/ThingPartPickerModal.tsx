@@ -26,21 +26,22 @@ export function ThingPartPickerModal({
   const [keywordInput, setKeywordInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [kind, setKind] = useState('');
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  // 用 Map 保存已选对象：切换筛选后部件可能不在当前列表，导入时仍能取到完整数据
+  const [selected, setSelected] = useState<Map<number, ThingPart>>(new Map());
 
   useEffect(() => {
     if (!open) return;
     setKeywordInput('');
     setKeyword('');
     setKind('');
-    setSelected(new Set());
+    setSelected(new Map());
   }, [open]);
 
   const query = new URLSearchParams({ pageSize: '200' });
   if (keyword) query.set('keyword', keyword);
   if (kind) query.set('kind', kind);
 
-  const { data, isLoading } = useSWR<Paginated<ThingPart>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<ThingPart>>(
     open ? `/thing-parts?${query.toString()}` : null,
     fetcher,
   );
@@ -56,11 +57,11 @@ export function ThingPartPickerModal({
     [model],
   );
 
-  function toggle(partId: number) {
+  function toggle(part: ThingPart) {
     setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(partId)) next.delete(partId);
-      else next.add(partId);
+      const next = new Map(current);
+      if (next.has(part.id)) next.delete(part.id);
+      else next.set(part.id, part);
       return next;
     });
   }
@@ -79,7 +80,7 @@ export function ThingPartPickerModal({
           </button>
           <button
             className="btn btn-primary"
-            onClick={() => onImport(parts.filter((part) => selected.has(part.id)))}
+            onClick={() => onImport([...selected.values()])}
             disabled={selected.size === 0}
           >
             导入 {selected.size} 个部件
@@ -106,6 +107,7 @@ export function ThingPartPickerModal({
                 value={keywordInput}
                 onChange={(event) => setKeywordInput(event.target.value)}
                 placeholder="搜索部件名称或标识符"
+                aria-label="搜索部件"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -126,7 +128,16 @@ export function ThingPartPickerModal({
         </div>
 
         <div className="max-h-[340px] overflow-y-auto rounded-xs border border-mist-200">
-          {isLoading ? (
+          {error ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+              <p className="text-[12px] text-coral-600">
+                部件加载失败：{error instanceof Error ? error.message : '请稍后重试'}
+              </p>
+              <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                重试
+              </button>
+            </div>
+          ) : isLoading ? (
             <div className="px-4 py-8 text-center text-[12px] text-slate-400">正在加载部件…</div>
           ) : parts.length === 0 ? (
             <div className="px-4 py-8 text-center text-[12px] text-slate-400">
@@ -150,7 +161,7 @@ export function ThingPartPickerModal({
                         className="accent-teal-600"
                         checked={selected.has(part.id)}
                         disabled={conflict}
-                        onChange={() => toggle(part.id)}
+                        onChange={() => toggle(part)}
                       />
                       <Badge tone={KIND_META[part.kind].tone}>{KIND_META[part.kind].label}</Badge>
                       <span className="text-[13px] text-ink-900">{part.name}</span>

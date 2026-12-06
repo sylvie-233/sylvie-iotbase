@@ -114,8 +114,19 @@ function CreateTemplateModal({
 
   useEffect(() => {
     if (!open) return;
-    setProductId(String(products[0]?.id ?? ''));
-    setForm(emptyForm());
+    const first = products[0];
+    setProductId(String(first?.id ?? ''));
+    // 默认选中第一个产品时同步预填名称 / 分类 / 描述，避免用户被迫先切换产品
+    setForm(
+      first
+        ? {
+            ...emptyForm(),
+            name: first.name,
+            category: first.category ?? '',
+            description: first.description ?? '',
+          }
+        : emptyForm(),
+    );
     setError(null);
   }, [open, products]);
 
@@ -125,9 +136,9 @@ function CreateTemplateModal({
     if (!product) return;
     setForm((current) => ({
       ...current,
-      name: current.name || product.name,
-      category: current.category || (product.category ?? ''),
-      description: current.description || (product.description ?? ''),
+      name: product.name,
+      category: product.category ?? '',
+      description: product.description ?? '',
     }));
   }
 

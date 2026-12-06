@@ -494,7 +494,8 @@ export function TelemetryPage() {
 
   function submitSearch(event: FormEvent): void {
     event.preventDefault();
-    setParams({ keyword: searchInput.trim() || null });
+    // 清空当前设备，交给自动选中逻辑切到搜索结果中的第一台；否则图表继续显示旧设备
+    setParams({ keyword: searchInput.trim() || null, device: null, identifier: null });
   }
 
   const totalDevices = devicesData?.total ?? devices.length;

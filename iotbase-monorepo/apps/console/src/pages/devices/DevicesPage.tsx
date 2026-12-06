@@ -183,7 +183,7 @@ export function DevicesPage() {
   if (status) query.set('status', status);
   if (groupId) query.set('groupId', groupId);
 
-  const { data, isLoading, mutate } = useSWR<Paginated<DeviceItem>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<DeviceItem>>(
     `/devices?${query.toString()}`,
     fetcher,
     // 在线状态与最近活跃需要随上报自动更新，避免用户误以为接入失败
@@ -407,6 +407,7 @@ export function DevicesPage() {
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="搜索设备名称或 DeviceId"
+                aria-label="搜索设备"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -421,6 +422,7 @@ export function DevicesPage() {
               setPage(1);
               clearSelection();
             }}
+            aria-label="筛选所属产品"
           >
             <option value="">全部产品</option>
             {products.map((product) => (
@@ -433,6 +435,7 @@ export function DevicesPage() {
             className="input h-8 w-[160px]"
             value={groupId}
             onChange={(event) => updateFilter('groupId', event.target.value)}
+            aria-label="筛选设备分组"
           >
             <option value="">全部分组</option>
             <option value="-1">未分组</option>
@@ -446,6 +449,7 @@ export function DevicesPage() {
             className="input h-8 w-[120px]"
             value={status}
             onChange={(event) => updateFilter('status', event.target.value)}
+            aria-label="筛选设备状态"
           >
             <option value="">全部状态</option>
             <option value="online">在线</option>
@@ -511,7 +515,19 @@ export function DevicesPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && devices.length === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={8}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      设备加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && devices.length === 0 && (
                 <tr>
                   <td colSpan={8}>
                     <EmptyState

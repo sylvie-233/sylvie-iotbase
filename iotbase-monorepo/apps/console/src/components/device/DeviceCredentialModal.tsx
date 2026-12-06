@@ -1,5 +1,8 @@
+import { useEffect, useState } from 'react';
 import { Copy, KeyRound } from 'lucide-react';
 import type { DeviceCredential } from '@iotbase/types';
+import { useBranding } from '@/hooks/useBranding';
+import { toCsvText } from '@/lib/csv';
 import { Modal } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
 
@@ -43,25 +46,51 @@ export function DeviceCredentialModal({
   credentials: DeviceCredential[];
   onClose: () => void;
 }) {
+  const branding = useBranding();
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (open) setSaved(false);
+  }, [open]);
+
   const single = credentials.length === 1 ? credentials[0] : null;
-  const csv = credentials
-    .map((item) => `${item.device.deviceName},${item.device.deviceId},${item.secret}`)
-    .join('\n');
+  // 设备名可能包含逗号 / 引号，统一走 CSV 转义
+  const csv = toCsvText([
+    ['设备名称', 'DeviceId', 'DeviceSecret'],
+    ...credentials.map((item) => [item.device.deviceName, item.device.deviceId, item.secret]),
+  ]);
+
+  function requestClose(): void {
+    if (!saved && credentials.length > 0) {
+      const confirmed = window.confirm('密钥关闭后无法再次查看，确认已经保存或复制？');
+      if (!confirmed) return;
+    }
+    onClose();
+  }
 
   return (
     <Modal
       open={open}
-      title={single ? `设备凭证 · ${single.device.deviceName}` : `批量凭证（${credentials.length} 台设备）`}
+      title={
+        single
+          ? `设备凭证 · ${single.device.deviceName}`
+          : `批量凭证（${credentials.length} 台设备）`
+      }
       description="密钥仅在本次展示明文，关闭后无法再次查看，请立即保存到安全位置。"
       width="max-w-[560px]"
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           <button className="btn btn-ghost" onClick={() => void copyText(csv)}>
             <Copy size={13} />
             复制全部（CSV）
           </button>
-          <button className="btn btn-primary" onClick={onClose}>
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              setSaved(true);
+              onClose();
+            }}
+          >
             我已保存
           </button>
         </>
@@ -93,7 +122,7 @@ export function DeviceCredentialModal({
         <div className="mt-3">
           <div className="mb-1 text-[11px] text-slate-400">MQTT 连接参数</div>
           <pre className="overflow-x-auto rounded-xs bg-ink-950 px-3 py-2.5 font-mono text-[11px] leading-relaxed text-white/80">
-{`broker:   mqtt://localhost:1883
+            {`broker:   ${branding.broker}
 clientId: ${single.device.deviceId}
 username: ${single.device.productKey}
 password: ${single.secret}`}

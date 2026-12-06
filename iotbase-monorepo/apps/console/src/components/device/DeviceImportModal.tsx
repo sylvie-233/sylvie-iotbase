@@ -33,6 +33,7 @@ export function DeviceImportModal({
   const [fileName, setFileName] = useState('');
   const [rows, setRows] = useState<DeviceImportRow[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [rowIssues, setRowIssues] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DeviceImportResult | null>(null);
@@ -42,6 +43,7 @@ export function DeviceImportModal({
     setFileName('');
     setRows([]);
     setParseError(null);
+    setRowIssues([]);
     setError(null);
     setResult(null);
     if (fileRef.current) fileRef.current.value = '';
@@ -50,6 +52,7 @@ export function DeviceImportModal({
   async function handleFile(file: File | undefined): Promise<void> {
     if (!file) return;
     setParseError(null);
+    setRowIssues([]);
     setError(null);
     setResult(null);
     setFileName(file.name);
@@ -63,7 +66,9 @@ export function DeviceImportModal({
       if (dataRows.length > 200) throw new Error('单次最多导入 200 台设备');
 
       const mapped: DeviceImportRow[] = [];
-      for (const columns of dataRows) {
+      const issues: string[] = [];
+      for (const [rowIndex, columns] of dataRows.entries()) {
+        const lineNo = rowIndex + (hasHeader ? 2 : 1);
         const productKey = (columns[0] ?? '').trim().toUpperCase();
         const deviceName = (columns[1] ?? '').trim();
         const tags = (columns[2] ?? '')
@@ -73,6 +78,25 @@ export function DeviceImportModal({
           .slice(0, 20);
         const groupName = (columns[3] ?? '').trim();
         if (!productKey && !deviceName) continue;
+        // 与服务端 zod 保持一致，避免一行非法导致整包 400
+        if (!productKey) issues.push(`第 ${lineNo} 行：ProductKey 不能为空`);
+        else if (productKey.length > 32) issues.push(`第 ${lineNo} 行：ProductKey 超过 32 字符`);
+        if (!deviceName) issues.push(`第 ${lineNo} 行：设备名称不能为空`);
+        else if (deviceName.length > 64) issues.push(`第 ${lineNo} 行：设备名称超过 64 字符`);
+        if (tags.some((tag) => tag.length > 32)) {
+          issues.push(`第 ${lineNo} 行：单个标签不能超过 32 字符`);
+        }
+        if (groupName.length > 64) issues.push(`第 ${lineNo} 行：分组名称超过 64 字符`);
+        if (
+          !productKey ||
+          !deviceName ||
+          productKey.length > 32 ||
+          deviceName.length > 64 ||
+          tags.some((tag) => tag.length > 32) ||
+          groupName.length > 64
+        ) {
+          continue;
+        }
         mapped.push({
           productKey,
           deviceName,
@@ -80,7 +104,8 @@ export function DeviceImportModal({
           groupName: groupName || null,
         });
       }
-      if (mapped.length === 0) throw new Error('没有可导入的行');
+      setRowIssues(issues);
+      if (mapped.length === 0) throw new Error('没有可导入的有效行');
       setRows(mapped);
     } catch (err) {
       setRows([]);
@@ -243,6 +268,20 @@ export function DeviceImportModal({
           {parseError && (
             <div className="rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
               {parseError}
+            </div>
+          )}
+
+          {rowIssues.length > 0 && (
+            <div className="rounded-xs border border-amber-100 bg-amber-100/40 px-3 py-2 text-[12px] text-amber-700">
+              <p className="font-medium">
+                已跳过 {rowIssues.length} 个无效单元格/行，请修正后重新上传：
+              </p>
+              <ul className="mt-1 max-h-[96px] list-inside list-disc overflow-y-auto text-[11px]">
+                {rowIssues.slice(0, 10).map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+              {rowIssues.length > 10 && <p className="mt-1">还有 {rowIssues.length - 10} 条…</p>}
             </div>
           )}
 

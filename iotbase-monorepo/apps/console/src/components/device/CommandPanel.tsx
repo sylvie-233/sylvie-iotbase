@@ -104,15 +104,19 @@ function ParamInput({
 export function CommandPanel({ device }: { device: DeviceItem }) {
   const canCommand = usePermission()('device:command');
   const online = device.status === 'online';
-  const { data: model } = useSWR<ThingModel>(
-    `/products/${device.productId}/thing-model`,
-    fetcher,
-  );
-  const { data: logs, mutate: mutateLogs } = useSWR<Paginated<CommandLogItem>>(
-    `/devices/${device.id}/commands?pageSize=15`,
-    fetcher,
-    { refreshInterval: 15_000, revalidateOnFocus: false },
-  );
+  const {
+    data: model,
+    error: modelError,
+    mutate: mutateModel,
+  } = useSWR<ThingModel>(`/products/${device.productId}/thing-model`, fetcher);
+  const {
+    data: logs,
+    error: logsError,
+    mutate: mutateLogs,
+  } = useSWR<Paginated<CommandLogItem>>(`/devices/${device.id}/commands?pageSize=15`, fetcher, {
+    refreshInterval: 15_000,
+    revalidateOnFocus: false,
+  });
 
   const [tab, setTab] = useState<'service' | 'property'>('service');
   const [serviceId, setServiceId] = useState('');
@@ -161,7 +165,10 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
       toast('指令已下发，等待设备应答', 'info');
       void mutateLogs();
     } catch (error) {
-      toast(error instanceof ApiError || error instanceof Error ? error.message : '下发失败', 'error');
+      toast(
+        error instanceof ApiError || error instanceof Error ? error.message : '下发失败',
+        'error',
+      );
     } finally {
       setSending(false);
     }
@@ -210,9 +217,7 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
             key={item.key}
             className={clsx(
               'rounded-xs px-2.5 py-1.5 text-[12px] transition-colors',
-              tab === item.key
-                ? 'bg-ink-900 text-white'
-                : 'text-slate-600 hover:bg-mist-50',
+              tab === item.key ? 'bg-ink-900 text-white' : 'text-slate-600 hover:bg-mist-50',
             )}
             onClick={() => setTab(item.key)}
           >
@@ -222,7 +227,14 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
       </div>
 
       <div className="space-y-3 px-4 py-3">
-        {tab === 'service' ? (
+        {modelError ? (
+          <div className="flex items-center justify-between gap-3 rounded-xs border border-coral-100 bg-coral-100/40 px-3 py-2 text-[12px] text-coral-600">
+            <span>物模型加载失败：{modelError.message}</span>
+            <button className="btn btn-ghost h-7" onClick={() => void mutateModel()}>
+              重试
+            </button>
+          </div>
+        ) : tab === 'service' ? (
           services.length === 0 ? (
             <div className="rounded-xs border border-dashed border-mist-200 px-3 py-4 text-center text-[12px] text-slate-400">
               物模型尚未定义服务，请先在产品物模型中添加。
@@ -327,7 +339,9 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
               ) : (
                 <input
                   className="input h-8"
-                  type={selectedProperty && isNumeric(selectedProperty.dataType) ? 'number' : 'text'}
+                  type={
+                    selectedProperty && isNumeric(selectedProperty.dataType) ? 'number' : 'text'
+                  }
                   value={propertyValue}
                   onChange={(event) => setPropertyValue(event.target.value)}
                   placeholder="输入目标值"
@@ -370,7 +384,19 @@ export function CommandPanel({ device }: { device: DeviceItem }) {
               </tr>
             </thead>
             <tbody>
-              {(logs?.list.length ?? 0) === 0 && (
+              {logsError && (
+                <tr>
+                  <td colSpan={5}>
+                    <div className="flex items-center justify-center gap-3 py-6 text-[12px] text-coral-600">
+                      指令记录加载失败：{logsError.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutateLogs()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!logsError && (logs?.list.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={5}>
                     <EmptyState

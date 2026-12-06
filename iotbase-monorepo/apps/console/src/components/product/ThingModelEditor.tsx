@@ -40,6 +40,36 @@ function emptyParam(): ThingParam {
   return { identifier: '', name: '', dataType: 'double', required: false };
 }
 
+function paramError(param: ThingParam, params: ThingParam[], index: number): string | null {
+  const identifier = param.identifier.trim();
+  if (!identifier) return '标识符必填';
+  if (!identifierPattern.test(identifier)) return '需以字母开头，仅含字母、数字与下划线';
+  if (params.some((item, current) => current !== index && item.identifier.trim() === identifier)) {
+    return '同一列表内标识符重复';
+  }
+  if (!param.name.trim()) return '名称必填';
+  return null;
+}
+
+/** 参数标识符最终由服务端校验，这里提前拦截，避免整份物模型保存失败 */
+function collectParamIssues(model: ThingModel): string[] {
+  const issues: string[] = [];
+  const check = (owner: string, params: ThingParam[]) => {
+    params.forEach((param, index) => {
+      const error = paramError(param, params, index);
+      if (error) issues.push(`${owner} · 参数 ${index + 1}：${error}`);
+    });
+  };
+  for (const service of model.services) {
+    check(`服务 ${service.name || service.identifier || '未命名'}`, service.inputParams ?? []);
+    check(`服务 ${service.name || service.identifier || '未命名'}`, service.outputParams ?? []);
+  }
+  for (const event of model.events) {
+    check(`事件 ${event.name || event.identifier || '未命名'}`, event.outputParams ?? []);
+  }
+  return issues;
+}
+
 function ParamEditor({
   label,
   params,
@@ -70,50 +100,62 @@ function ParamEditor({
         </div>
       ) : (
         <div className="space-y-1.5">
-          {params.map((param, index) => (
-            <div key={index} className="flex items-center gap-1.5">
-              <input
-                className="input h-8 flex-1 font-mono text-[12px]"
-                placeholder="identifier"
-                value={param.identifier}
-                onChange={(event) => update(index, { identifier: event.target.value })}
-              />
-              <input
-                className="input h-8 w-28 text-[12px]"
-                placeholder="名称"
-                value={param.name}
-                onChange={(event) => update(index, { name: event.target.value })}
-              />
-              <select
-                className="input h-8 w-32 text-[12px]"
-                value={param.dataType}
-                onChange={(event) => update(index, { dataType: event.target.value as DataType })}
-              >
-                {dataTypes.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <label className="flex shrink-0 items-center gap-1 text-[11px] text-slate-600">
-                <input
-                  type="checkbox"
-                  className="accent-teal-600"
-                  checked={Boolean(param.required)}
-                  onChange={(event) => update(index, { required: event.target.checked })}
-                />
-                必填
-              </label>
-              <button
-                type="button"
-                className="rounded-xs p-1.5 text-slate-400 hover:bg-mist-50 hover:text-coral-600"
-                onClick={() => onChange(params.filter((_, current) => current !== index))}
-                aria-label="删除参数"
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          ))}
+          {params.map((param, index) => {
+            const error = paramError(param, params, index);
+            return (
+              <div key={index} className="space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    className="input h-8 flex-1 font-mono text-[12px]"
+                    placeholder="identifier"
+                    value={param.identifier}
+                    onChange={(event) => update(index, { identifier: event.target.value })}
+                    aria-label={`参数 ${index + 1} 标识符`}
+                    aria-invalid={Boolean(error)}
+                  />
+                  <input
+                    className="input h-8 w-28 text-[12px]"
+                    placeholder="名称"
+                    value={param.name}
+                    onChange={(event) => update(index, { name: event.target.value })}
+                    aria-label={`参数 ${index + 1} 名称`}
+                  />
+                  <select
+                    className="input h-8 w-32 text-[12px]"
+                    value={param.dataType}
+                    onChange={(event) =>
+                      update(index, { dataType: event.target.value as DataType })
+                    }
+                    aria-label={`参数 ${index + 1} 数据类型`}
+                  >
+                    {dataTypes.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="flex shrink-0 items-center gap-1 text-[11px] text-slate-600">
+                    <input
+                      type="checkbox"
+                      className="accent-teal-600"
+                      checked={Boolean(param.required)}
+                      onChange={(event) => update(index, { required: event.target.checked })}
+                    />
+                    必填
+                  </label>
+                  <button
+                    type="button"
+                    className="rounded-xs p-1.5 text-slate-400 hover:bg-mist-50 hover:text-coral-600"
+                    onClick={() => onChange(params.filter((_, current) => current !== index))}
+                    aria-label="删除参数"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+                {error && <p className="pl-1 text-[10.5px] text-coral-600">{error}</p>}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -598,6 +640,17 @@ export function ThingModelEditor({
 
   const model = draft ?? { properties: [], services: [], events: [] };
 
+  // 刷新 / 关闭标签页时提示未保存的物模型修改
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
+
   const [propertyOpen, setPropertyOpen] = useState(false);
   const [propertyIndex, setPropertyIndex] = useState<number | null>(null);
   const [serviceOpen, setServiceOpen] = useState(false);
@@ -656,6 +709,14 @@ export function ThingModelEditor({
   }
 
   async function handleSave() {
+    const paramIssues = collectParamIssues(model);
+    if (paramIssues.length > 0) {
+      toast(
+        `${paramIssues[0]}${paramIssues.length > 1 ? `（共 ${paramIssues.length} 处）` : ''}`,
+        'error',
+      );
+      return;
+    }
     setSaving(true);
     try {
       const saved = await apiRequest<ThingModel>(`/products/${productId}/thing-model`, {

@@ -73,13 +73,17 @@ export function TelemetryChart({
             }>;
             const first = list[0];
             if (!first) return '';
+            // seriesName（设备 / 属性名）与单位可由用户配置，必须转义后再拼 HTML
+            const encode = echarts.format.encodeHTML;
             const rows = list.map(
               (item) =>
-                `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${item.color};margin-right:4px"></span>${item.seriesName}: <span style="font-family:monospace">${item.value[1]}${
-                  unit ? ` ${unit}` : ''
+                `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${item.color};margin-right:4px"></span>${encode(
+                  item.seriesName,
+                )}: <span style="font-family:monospace">${encode(String(item.value[1]))}${
+                  unit ? ` ${encode(unit)}` : ''
                 }</span>`,
             );
-            return `${first.axisValueLabel}<br/>${rows.join('<br/>')}`;
+            return `${encode(first.axisValueLabel)}<br/>${rows.join('<br/>')}`;
           },
         },
         xAxis: {

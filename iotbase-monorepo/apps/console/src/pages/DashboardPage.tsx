@@ -14,6 +14,7 @@ import type { AlarmLevel, DashboardOverview } from '@iotbase/types';
 import { fetcher } from '@/lib/api';
 import { emulatorUrl } from '@/lib/links';
 import { useHealth } from '@/hooks/useHealth';
+import { useBranding } from '@/hooks/useBranding';
 import { Badge } from '@/components/ui/Badge';
 import {
   AlarmTrendChart,
@@ -21,12 +22,13 @@ import {
   MessageTrendChart,
 } from '@/components/dashboard/DashboardCharts';
 
-const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> = {
-  critical: { label: '紧急', tone: 'coral' },
-  major: { label: '重要', tone: 'amber' },
-  minor: { label: '一般', tone: 'blue' },
-  info: { label: '提示', tone: 'slate' },
-};
+const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> =
+  {
+    critical: { label: '紧急', tone: 'coral' },
+    major: { label: '重要', tone: 'amber' },
+    minor: { label: '一般', tone: 'blue' },
+    info: { label: '提示', tone: 'slate' },
+  };
 
 const serviceLabels: Record<string, string> = {
   mysql: 'MySQL 元数据',
@@ -85,12 +87,16 @@ function Kpi({
 }
 
 export function DashboardPage() {
-  const { data: overview, isLoading } = useSWR<DashboardOverview>(
-    '/dashboard/overview',
-    fetcher,
-    { refreshInterval: 60_000, revalidateOnFocus: true },
-  );
-  const { data: health } = useHealth();
+  const {
+    data: overview,
+    error,
+    mutate,
+  } = useSWR<DashboardOverview>('/dashboard/overview', fetcher, {
+    refreshInterval: 60_000,
+    revalidateOnFocus: true,
+  });
+  const { data: health, error: healthError, mutate: mutateHealth } = useHealth();
+  const branding = useBranding();
 
   const deviceStatusList = [
     { label: '在线', count: overview?.devices.online ?? 0, dot: 'bg-teal-500' },
@@ -120,23 +126,32 @@ export function DashboardPage() {
         </a>
       </div>
 
+      {error && (
+        <div className="panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12px] text-coral-600">
+          <span>大盘数据加载失败：{error.message}</span>
+          <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+            重试
+          </button>
+        </div>
+      )}
+
       <section className="panel">
         <div className="grid grid-cols-2 divide-x divide-mist-200 md:grid-cols-4">
           <Kpi
             label="在线设备"
-            value={isLoading ? '—' : String(overview?.devices.online ?? 0)}
+            value={!overview ? '—' : String(overview.devices.online)}
             hint={`共 ${overview?.devices.total ?? 0} 台设备`}
             accent="teal"
             href="/devices?status=online"
           />
           <Kpi
             label="今日消息"
-            value={isLoading ? '—' : String(overview?.messages.today ?? 0)}
+            value={!overview ? '—' : String(overview.messages.today)}
             hint="属性 / 事件上行总量"
           />
           <Kpi
             label="活跃告警"
-            value={isLoading ? '—' : String(activeAlarms)}
+            value={!overview ? '—' : String(activeAlarms)}
             hint={`已确认 ${overview?.alarms.acknowledged ?? 0} · 紧急 ${
               overview?.alarms.byLevel.critical ?? 0
             } · 重要 ${overview?.alarms.byLevel.major ?? 0}`}
@@ -145,7 +160,7 @@ export function DashboardPage() {
           />
           <Kpi
             label="消息速率"
-            value={isLoading ? '—' : String(overview?.messages.tps ?? 0)}
+            value={!overview ? '—' : String(overview.messages.tps)}
             hint={`条/秒 · 近 1 分钟 ${overview?.messages.lastMinute ?? 0} 条`}
           />
         </div>
@@ -160,18 +175,24 @@ export function DashboardPage() {
                 三步跑通「物模型 → 设备 → 上报与指令」闭环；没有硬件也可以直接用设备模拟器体验。
               </p>
             </div>
-            <a
-              className="btn btn-ghost h-8"
-              href={emulatorUrl()}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <MonitorSmartphone size={14} />
-              打开设备模拟器
-              <ArrowUpRight size={12} className="text-slate-400" />
-            </a>
+            {branding.features.emulator && (
+              <a
+                className="btn btn-ghost h-8"
+                href={emulatorUrl()}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <MonitorSmartphone size={14} />
+                打开设备模拟器
+                <ArrowUpRight size={12} className="text-slate-400" />
+              </a>
+            )}
           </div>
-          <div className="grid gap-px bg-mist-100 md:grid-cols-3">
+          <div
+            className={`grid gap-px bg-mist-100 ${
+              branding.features.emulator ? 'md:grid-cols-3' : 'md:grid-cols-2'
+            }`}
+          >
             {[
               {
                 index: '01',
@@ -208,28 +229,30 @@ export function DashboardPage() {
                 </span>
               </Link>
             ))}
-            <a
-              href={emulatorUrl()}
-              target="_blank"
-              rel="noreferrer"
-              className="group flex items-start gap-3 bg-white px-5 py-4 transition-colors hover:bg-mist-50"
-            >
-              <span className="data-num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-mist-200 text-[10px] text-slate-500">
-                03
-              </span>
-              <span className="min-w-0">
-                <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink-900">
-                  用模拟器立即体验
-                  <ArrowUpRight
-                    size={12}
-                    className="text-teal-700 opacity-0 transition-opacity group-hover:opacity-100"
-                  />
+            {branding.features.emulator && (
+              <a
+                href={emulatorUrl()}
+                target="_blank"
+                rel="noreferrer"
+                className="group flex items-start gap-3 bg-white px-5 py-4 transition-colors hover:bg-mist-50"
+              >
+                <span className="data-num mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-mist-200 text-[10px] text-slate-500">
+                  03
                 </span>
-                <span className="mt-0.5 block text-[11px] text-slate-500">
-                  虚拟电灯 / 风扇 / 空调，无需真实硬件
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5 text-[13px] font-medium text-ink-900">
+                    用模拟器立即体验
+                    <ArrowUpRight
+                      size={12}
+                      className="text-teal-700 opacity-0 transition-opacity group-hover:opacity-100"
+                    />
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    虚拟电灯 / 风扇 / 空调，无需真实硬件
+                  </span>
                 </span>
-              </span>
-            </a>
+              </a>
+            )}
           </div>
         </section>
       )}
@@ -287,11 +310,17 @@ export function DashboardPage() {
             <span className="text-[11px] text-slate-400">Top 5</span>
           </div>
           <div className="space-y-3 px-4 py-4">
-            {ranking.length === 0 ? (
+            {!overview ? (
+              <p className="text-[12px] text-slate-400">正在加载产品数据…</p>
+            ) : ranking.length === 0 ? (
               <p className="text-[12px] text-slate-400">暂无产品数据</p>
             ) : (
               ranking.map((item) => (
-                <Link key={item.productId} to={`/products/${item.productId}`} className="group block">
+                <Link
+                  key={item.productId}
+                  to={`/products/${item.productId}`}
+                  className="group block"
+                >
                   <div className="flex items-center justify-between gap-3 text-[12px]">
                     <span className="truncate text-slate-700 group-hover:text-teal-700">
                       {item.name}
@@ -324,7 +353,9 @@ export function DashboardPage() {
               查看全部
             </Link>
           </div>
-          {(overview?.alarms.recent.length ?? 0) === 0 ? (
+          {!overview ? (
+            <div className="px-6 py-10 text-center text-[12px] text-slate-400">正在加载告警…</div>
+          ) : overview.alarms.recent.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
               <span className="flex h-9 w-9 items-center justify-center rounded-full border border-mist-200 bg-mist-50 text-slate-400">
                 <BellRing size={15} />
@@ -358,7 +389,9 @@ export function DashboardPage() {
                         {alarm.content}
                       </div>
                     </td>
-                    <td className="hidden text-[12px] text-slate-600 md:table-cell">{alarm.deviceName}</td>
+                    <td className="hidden text-[12px] text-slate-600 md:table-cell">
+                      {alarm.deviceName}
+                    </td>
                     <td>
                       <Badge
                         tone={
@@ -411,7 +444,7 @@ export function DashboardPage() {
                     </div>
                     <span className="data-num text-[11px] text-slate-600">
                       {!service.ok
-                        ? service.error ?? '不可用'
+                        ? (service.error ?? '不可用')
                         : service.error === '未启用'
                           ? '未启用'
                           : name === 'mqtt'
@@ -420,6 +453,13 @@ export function DashboardPage() {
                     </span>
                   </div>
                 ))
+              ) : healthError ? (
+                <div className="flex items-center justify-between gap-3 px-4 py-4 text-[12px] text-coral-600">
+                  <span>健康检查失败：{healthError.message}</span>
+                  <button className="btn btn-ghost h-7" onClick={() => void mutateHealth()}>
+                    重试
+                  </button>
+                </div>
               ) : (
                 <div className="px-4 py-5 text-[12px] text-slate-400">正在连接平台服务…</div>
               )}
@@ -436,7 +476,7 @@ export function DashboardPage() {
                   <Radio size={12} className="text-slate-400" />
                   Broker
                 </span>
-                <span className="data-num text-slate-600">mqtt://localhost:1883</span>
+                <span className="data-num text-slate-600">{branding.broker}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-slate-600">

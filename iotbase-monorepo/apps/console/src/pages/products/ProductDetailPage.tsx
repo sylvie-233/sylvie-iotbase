@@ -4,6 +4,7 @@ import useSWR from 'swr';
 import { ArrowLeft, ChevronRight, Cpu, PencilLine, Power } from 'lucide-react';
 import type { ProductDetail } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
+import { useBranding } from '@/hooks/useBranding';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -21,16 +22,20 @@ export function ProductDetailPage() {
   const { id } = useParams<{ id: string }>();
   const productId = Number(id);
   const navigate = useNavigate();
+  const branding = useBranding();
   const canUpdate = usePermission()('product:update');
   const canDelete = usePermission()('product:delete');
 
-  const { data: product, error, isLoading, mutate } = useSWR<ProductDetail>(
-    Number.isFinite(productId) ? `/products/${productId}` : null,
-    fetcher,
-  );
+  const {
+    data: product,
+    error,
+    isLoading,
+    mutate,
+  } = useSWR<ProductDetail>(Number.isFinite(productId) ? `/products/${productId}` : null, fetcher);
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [toggling, setToggling] = useState(false);
 
@@ -41,6 +46,7 @@ export function ProductDetailPage() {
       const next = product.status === 'published' ? 'disabled' : 'published';
       await apiRequest(`/products/${productId}`, { method: 'PUT', body: { status: next } });
       toast(next === 'published' ? '产品已发布' : '产品已停用');
+      setStatusOpen(false);
       void mutate();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : '操作失败', 'error');
@@ -63,7 +69,9 @@ export function ProductDetailPage() {
   }
 
   if (isLoading) {
-    return <div className="panel px-4 py-16 text-center text-[13px] text-slate-400">正在加载产品…</div>;
+    return (
+      <div className="panel px-4 py-16 text-center text-[13px] text-slate-400">正在加载产品…</div>
+    );
   }
 
   if (error || !product) {
@@ -115,17 +123,14 @@ export function ProductDetailPage() {
                 <PencilLine size={14} />
                 编辑产品
               </button>
-              <button className="btn btn-primary" onClick={toggleStatus} disabled={toggling}>
+              <button className="btn btn-primary" onClick={() => setStatusOpen(true)}>
                 <Power size={14} />
                 {product.status === 'published' ? '停用产品' : '发布产品'}
               </button>
             </>
           )}
           {canDelete && (
-            <button
-              className="btn btn-ghost text-coral-600"
-              onClick={() => setDeleteOpen(true)}
-            >
+            <button className="btn btn-ghost text-coral-600" onClick={() => setDeleteOpen(true)}>
               删除
             </button>
           )}
@@ -169,10 +174,9 @@ export function ProductDetailPage() {
               <span className="panel-title">接入提示</span>
             </div>
             <div className="space-y-3 px-4 py-3 text-[12px] text-slate-600">
-              <p className="leading-relaxed">
-                设备创建时自动生成 DeviceId 与密钥，连接时使用：
-              </p>
+              <p className="leading-relaxed">设备创建时自动生成 DeviceId 与密钥，连接时使用：</p>
               <div className="space-y-1.5 rounded-xs bg-mist-50 p-3 font-mono text-[11px] text-slate-600">
+                <div>broker: {branding.broker}</div>
                 <div>clientId: &lt;deviceId&gt;</div>
                 <div>username: {product.productKey}</div>
                 <div>password: &lt;deviceSecret&gt;</div>
@@ -194,6 +198,21 @@ export function ProductDetailPage() {
         product={product}
         onClose={() => setEditOpen(false)}
         onSaved={() => void mutate()}
+      />
+
+      <ConfirmDialog
+        open={statusOpen}
+        title={product.status === 'published' ? '停用产品' : '发布产品'}
+        description={
+          product.status === 'published'
+            ? `停用后「${product.name}」将无法注册新设备，已接入设备仍会保持连接。`
+            : `发布后「${product.name}」可被设备接入使用。`
+        }
+        confirmText={product.status === 'published' ? '停用' : '发布'}
+        danger={product.status === 'published'}
+        loading={toggling}
+        onConfirm={toggleStatus}
+        onClose={() => setStatusOpen(false)}
       />
 
       <ConfirmDialog

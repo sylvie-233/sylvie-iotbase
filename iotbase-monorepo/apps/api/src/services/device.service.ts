@@ -36,6 +36,7 @@ import {
   sqlSelectDevices,
   sqlSelectShadow,
   sqlUpdateDevice,
+  sqlUpdateDeviceFirmware,
   sqlUpdateDeviceSecret,
   sqlUpdateDeviceStatus,
   sqlUpdateDeviceStatusByDeviceId,
@@ -173,17 +174,12 @@ class DeviceService {
     return { device: await this.get(devicePk), secret };
   }
 
-  async batchCreate(
-    input: BatchCreateDeviceInput,
-    operatorId: number,
-  ): Promise<BatchDeviceResult> {
+  async batchCreate(input: BatchCreateDeviceInput, operatorId: number): Promise<BatchDeviceResult> {
     const count = Math.min(Math.max(Math.floor(input.count), 1), 50);
     const results: DeviceCredential[] = [];
     for (let index = 1; index <= count; index++) {
       const suffix = String(index).padStart(2, '0');
-      const name = input.namePrefix
-        ? `${input.namePrefix}-${suffix}`
-        : `设备-${suffix}`;
+      const name = input.namePrefix ? `${input.namePrefix}-${suffix}` : `设备-${suffix}`;
       results.push(
         await this.create(
           {
@@ -369,6 +365,12 @@ class DeviceService {
     await db.execute(...toArgs(sqlUpdateDeviceStatusByDeviceId(deviceId, 'offline', at)));
     const seenFragment = sqlUpdateLastSeen(deviceId, at, null);
     await db.execute(seenFragment.sql, seenFragment.params);
+  }
+
+  /** OTA 成功后更新设备固件版本 */
+  async updateFirmwareVersion(deviceId: string, version: string): Promise<void> {
+    const fragment = sqlUpdateDeviceFirmware(deviceId, version, nowDateTime());
+    await db.execute(fragment.sql, fragment.params);
   }
 
   async updateLastSeen(deviceId: string, ip: string | null = null): Promise<void> {

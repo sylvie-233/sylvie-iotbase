@@ -15,9 +15,13 @@ const PUBLIC_PATHS = new Set([
   '/api/system/branding',
 ]);
 
+/** 固件下载使用签名 URL（设备无法携带 JWT），仅允许 GET */
+const PUBLIC_PATH_RE = /^\/api\/ota\/firmwares\/\d+\/download$/;
+
 /** JWT 认证：解析 Bearer Token，加载用户与权限到上下文 */
 export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (PUBLIC_PATHS.has(c.req.path)) {
+  const path = c.req.path;
+  if (PUBLIC_PATHS.has(path) || (c.req.method === 'GET' && PUBLIC_PATH_RE.test(path))) {
     await next();
     return;
   }

@@ -168,6 +168,74 @@ export const assetSchema = z.object({
   createdAt: z.string(),
 });
 
+export const firmwareSchema = z.object({
+  id: z.number(),
+  productId: z.number(),
+  productName: z.string(),
+  productKey: z.string(),
+  version: z.string(),
+  title: z.string(),
+  description: z.string().nullable(),
+  fileName: z.string(),
+  sizeBytes: z.number(),
+  checksum: z.string(),
+  status: z.enum(['active', 'archived']),
+  downloadUrl: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const otaTaskSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  firmwareId: z.number(),
+  firmwareVersion: z.string(),
+  firmwareTitle: z.string(),
+  productId: z.number(),
+  productName: z.string(),
+  productKey: z.string(),
+  targetType: z.enum(['product', 'device']),
+  targetDesc: z.string().nullable(),
+  status: z.enum(['pending', 'running', 'success', 'failed', 'partial', 'canceled']),
+  totalDevices: z.number(),
+  successCount: z.number(),
+  failedCount: z.number(),
+  pendingCount: z.number(),
+  rollbackTaskId: z.number().nullable(),
+  createdAt: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+});
+
+export const otaTaskDeviceSchema = z.object({
+  id: z.number(),
+  taskId: z.number(),
+  devicePk: z.number(),
+  deviceId: z.string(),
+  deviceName: z.string(),
+  status: z.enum([
+    'pending',
+    'dispatched',
+    'downloading',
+    'installing',
+    'success',
+    'failed',
+    'timeout',
+    'skipped',
+  ]),
+  progress: z.number(),
+  attempts: z.number(),
+  previousVersion: z.string().nullable(),
+  error: z.string().nullable(),
+  dispatchedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  updatedAt: z.string(),
+});
+
+export const otaTaskDetailSchema = otaTaskSchema.extend({
+  devices: z.array(otaTaskDeviceSchema),
+});
+
 export const deviceSchema = z.object({
   id: z.number(),
   productId: z.number(),

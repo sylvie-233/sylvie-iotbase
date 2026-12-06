@@ -196,6 +196,12 @@ services:
       MQTT_SHARE_GROUP: ${MQTT_SHARE_GROUP:-iotbase}
       EMQX_CALLBACK_TOKEN: ${EMQX_CALLBACK_TOKEN:-iotbase-callback}
       JOBS_ENABLED: ${JOBS_ENABLED:-true}
+      # OTA：固件存储目录与设备侧下载地址（设备需能访问该地址）
+      OTA_STORAGE_DIR: /app/storage/ota
+      OTA_DOWNLOAD_BASE_URL: ${OTA_DOWNLOAD_BASE_URL:-http://localhost:3000}
+      OTA_MAX_FILE_MB: ${OTA_MAX_FILE_MB:-64}
+      OTA_DOWNLOAD_TTL_SEC: ${OTA_DOWNLOAD_TTL_SEC:-86400}
+      OTA_TIMEOUT_MINUTES: ${OTA_TIMEOUT_MINUTES:-30}
       # Kafka / RabbitMQ 规则动作（配合 --profile mq；未启动时相关动作会失败并记录）
       KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
       KAFKA_CLIENT_ID: ${KAFKA_CLIENT_ID:-iotbase-api}
@@ -205,6 +211,8 @@ services:
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://iotbase:iotbase123@rabbitmq:5672}
     ports:
       - '${API_HOST_PORT:-3000}:3000'
+    volumes:
+      - ota-data:/app/storage/ota
     depends_on:
       mysql:
         condition: service_healthy
@@ -296,3 +304,4 @@ volumes:
   taos-data:
   rabbitmq-data:
   kafka-data:
+  ota-data:

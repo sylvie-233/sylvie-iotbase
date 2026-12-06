@@ -47,6 +47,9 @@ COPY --from=build --chown=node:node /app/deploy/package.json ./package.json
 COPY --from=build --chown=node:node /app/deploy/dist ./dist
 COPY --from=build --chown=node:node /app/deploy/node_modules ./node_modules
 
+# OTA 固件存储目录（命名卷首次初始化时继承该目录的属主）
+RUN mkdir -p /app/storage/ota && chown -R node:node /app/storage
+
 USER node
 
 EXPOSE 3000

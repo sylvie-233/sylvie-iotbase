@@ -19,6 +19,7 @@ import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerNotifyChannelRoutes } from './routes/notify-channel.routes.js';
+import { registerOtaRoutes } from './routes/ota.routes.js';
 import { registerProductRoutes } from './routes/product.routes.js';
 import { registerResourceRoutes } from './routes/resource.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
@@ -28,6 +29,7 @@ import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSceneRoutes } from './routes/scene.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
 import { mqBridgeService } from './services/mq-bridge.service.js';
+import { otaService } from './services/ota.service.js';
 import { streamService } from './services/stream.service.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
@@ -52,6 +54,7 @@ async function main(): Promise<void> {
   registerDeviceGroupRoutes(app);
   registerCommandRoutes(app);
   registerTelemetryRoutes(app);
+  registerOtaRoutes(app);
   registerAlarmRoutes(app);
   registerNotifyChannelRoutes(app);
   registerDashboardRoutes(app);
@@ -76,6 +79,7 @@ async function main(): Promise<void> {
     await startMqttIngest();
   })();
 
+  otaService.start();
   startBackgroundJobs();
   streamService.init();
 

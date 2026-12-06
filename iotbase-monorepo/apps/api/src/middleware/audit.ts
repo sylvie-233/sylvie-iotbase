@@ -64,7 +64,12 @@ export const auditMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
 
   let body: unknown = null;
-  if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
+  const contentType = c.req.header('content-type') ?? '';
+  // 固件上传等 multipart 请求体积大且不是 JSON，跳过正文克隆避免整包读入内存
+  if (
+    (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
+    !contentType.includes('multipart/form-data')
+  ) {
     try {
       const raw = await c.req.raw.clone().text();
       if (raw.length <= 4096) body = redact(JSON.parse(raw));

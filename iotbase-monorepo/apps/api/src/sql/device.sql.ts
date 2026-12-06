@@ -240,7 +240,20 @@ export const sqlMergeReported = (devicePk: number, reported: unknown, at: string
   params: [devicePk, JSON.stringify(reported), at, JSON.stringify(reported), at],
 });
 
-export const sqlUpdateLastSeen = (deviceId: string, at: string, ip: string | null): SqlFragment => ({
+export const sqlUpdateDeviceFirmware = (
+  deviceId: string,
+  version: string,
+  at: string,
+): SqlFragment => ({
+  sql: 'UPDATE iot_device SET firmware_version = ?, updated_at = ? WHERE device_id = ?',
+  params: [version, at, deviceId],
+});
+
+export const sqlUpdateLastSeen = (
+  deviceId: string,
+  at: string,
+  ip: string | null,
+): SqlFragment => ({
   sql: 'UPDATE iot_device SET last_seen_at = ?, last_ip = COALESCE(?, last_ip) WHERE device_id = ?',
   params: [at, ip, deviceId],
 });

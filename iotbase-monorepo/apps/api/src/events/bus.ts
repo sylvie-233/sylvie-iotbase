@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { DeviceItem } from '@iotbase/types';
+import type { DeviceItem, OtaProgressPayload } from '@iotbase/types';
 
 /** 平台内部事件总线（同进程），规则引擎 / 告警模块按需订阅 */
 export const events = new EventEmitter();
@@ -14,7 +14,13 @@ export const PlatformEvents = {
   SET_REPLY: 'property.set_reply',
   ALARM_RAISED: 'alarm.raised',
   ALARM_CLEARED: 'alarm.cleared',
+  OTA_PROGRESS: 'ota.progress',
 } as const;
+
+export interface OtaProgressEventPayload {
+  device: DeviceItem;
+  payload: OtaProgressPayload;
+}
 
 export interface PropertyReportedPayload {
   device: DeviceItem;

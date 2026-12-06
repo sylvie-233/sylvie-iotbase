@@ -25,6 +25,12 @@ export const thingTopics = {
     `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/service/${serviceId}/call`,
   serviceReply: (productKey: string, deviceId: string, serviceId: string) =>
     `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/service/${serviceId}/reply`,
+  /** OTA 升级通知（平台 → 设备） */
+  otaUpgrade: (productKey: string, deviceId: string) =>
+    `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/ota/upgrade`,
+  /** OTA 升级进度（设备 → 平台） */
+  otaProgress: (productKey: string, deviceId: string) =>
+    `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/ota/progress`,
   /** 设备下行通配（订阅全部下行，含 service/{id}/call 等多层主题） */
   downAll: (productKey: string, deviceId: string) =>
     `${TOPIC_ROOT}/${productKey}/${deviceId}/thing/#`,
@@ -43,8 +49,7 @@ export interface ParsedThingTopic {
   reply: boolean;
 }
 
-const THING_TOPIC_RE =
-  /^iot\/([^/]+)\/([^/]+)\/thing\/(property|event|service)\/(.+)$/;
+const THING_TOPIC_RE = /^iot\/([^/]+)\/([^/]+)\/thing\/(property|event|service)\/(.+)$/;
 
 export function parseThingTopic(topic: string): ParsedThingTopic | null {
   const match = THING_TOPIC_RE.exec(topic);

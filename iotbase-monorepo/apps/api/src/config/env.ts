@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { resolve } from 'node:path';
 
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -79,5 +80,21 @@ export const env = {
     commandSweepIntervalMs: envInt('COMMAND_SWEEP_INTERVAL_MS', 60_000),
     /** 指令超过该秒数仍未应答则由后台补偿为超时 */
     commandTimeoutSeconds: envInt('COMMAND_SWEEP_TIMEOUT_SEC', 120),
+  },
+
+  ota: {
+    /** 固件包本地存储目录（生产可挂载 RustFS / S3 网关到该目录） */
+    storageDir: resolve(process.env.OTA_STORAGE_DIR ?? 'storage/ota'),
+    maxFileBytes: envInt('OTA_MAX_FILE_MB', 64) * 1024 * 1024,
+    /** 设备侧可访问的 API 基地址，用于生成固件下载 URL */
+    downloadBaseUrl: (
+      process.env.OTA_DOWNLOAD_BASE_URL ?? `http://localhost:${envInt('API_PORT', 3000)}`
+    ).replace(/\/+$/, ''),
+    /** 下载 URL 签名密钥，默认复用 JWT_SECRET */
+    downloadSecret: process.env.OTA_DOWNLOAD_SECRET ?? jwtSecret,
+    downloadTtlSeconds: envInt('OTA_DOWNLOAD_TTL_SEC', 86_400),
+    /** 设备超过该分钟数仍停在非终态则标记 timeout */
+    timeoutMinutes: envInt('OTA_TIMEOUT_MINUTES', 30),
+    sweepIntervalMs: envInt('OTA_SWEEP_INTERVAL_MS', 60_000),
   },
 } as const;

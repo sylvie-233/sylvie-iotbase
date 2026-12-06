@@ -6,6 +6,7 @@ import { sqlExpireStaleCommands } from '../sql/command.sql.js';
 import { sqlSelectStaleOnlineDevices, type DeviceRow } from '../sql/device.sql.js';
 import { configService } from '../services/config.service.js';
 import { deviceService, toDeviceItem } from '../services/device.service.js';
+import { otaService } from '../services/ota.service.js';
 import { moduleLogger } from '../utils/logger.js';
 
 const log = moduleLogger('jobs');
@@ -13,6 +14,7 @@ const log = moduleLogger('jobs');
 let timers: NodeJS.Timeout[] = [];
 let sweepingDevices = false;
 let sweepingCommands = false;
+let sweepingOta = false;
 
 /** 在线但心跳超过阈值（配置 device.offline_threshold_minutes）的设备标记离线 */
 async function sweepDevices(): Promise<void> {
@@ -64,27 +66,36 @@ async function expireCommands(): Promise<void> {
   }
 }
 
+/** OTA 设备长时间无进度补偿为超时 */
+async function sweepOta(): Promise<void> {
+  if (sweepingOta) return;
+  sweepingOta = true;
+  try {
+    await otaService.sweepTimeouts();
+  } catch (error) {
+    log.warn({ err: error }, 'OTA 超时巡检失败');
+  } finally {
+    sweepingOta = false;
+  }
+}
+
 export function startBackgroundJobs(): void {
   if (!env.jobs.enabled || timers.length > 0) return;
 
   // 启动即补偿一次历史遗留指令；离线巡检等一个周期，避免设备重连尚未完成时误判
   void expireCommands();
   timers.push(
-    setInterval(
-      () => void expireCommands(),
-      Math.max(5_000, env.jobs.commandSweepIntervalMs),
-    ),
+    setInterval(() => void expireCommands(), Math.max(5_000, env.jobs.commandSweepIntervalMs)),
   );
   timers.push(
-    setInterval(
-      () => void sweepDevices(),
-      Math.max(2_000, env.jobs.deviceSweepIntervalMs),
-    ),
+    setInterval(() => void sweepDevices(), Math.max(2_000, env.jobs.deviceSweepIntervalMs)),
   );
+  timers.push(setInterval(() => void sweepOta(), Math.max(10_000, env.ota.sweepIntervalMs)));
   log.info(
     {
       deviceSweepIntervalMs: env.jobs.deviceSweepIntervalMs,
       commandSweepIntervalMs: env.jobs.commandSweepIntervalMs,
+      otaSweepIntervalMs: env.ota.sweepIntervalMs,
     },
     '后台巡检任务已启动',
   );

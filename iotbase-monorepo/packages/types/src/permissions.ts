@@ -19,6 +19,9 @@ export const Permissions = {
   RESOURCE_VIEW: 'resource:view',
   RESOURCE_MANAGE: 'resource:manage',
 
+  OTA_VIEW: 'ota:view',
+  OTA_MANAGE: 'ota:manage',
+
   TELEMETRY_VIEW: 'telemetry:view',
 
   ALARM_VIEW: 'alarm:view',

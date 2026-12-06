@@ -7,7 +7,7 @@ import {
   SYS_CLIENT_DISCONNECTED,
   UPLINK_FILTER,
 } from '@iotbase/mqtt';
-import type { DeviceItem, ThingModel } from '@iotbase/types';
+import type { DeviceItem, OtaProgressPayload, ThingModel } from '@iotbase/types';
 import { cache } from '../clients.js';
 import { env } from '../config/env.js';
 import {
@@ -26,12 +26,7 @@ import { moduleLogger } from '../utils/logger.js';
 
 const log = moduleLogger('mqtt-ingest');
 
-export type ParsedUplinkKind =
-  | 'property'
-  | 'event'
-  | 'service_reply'
-  | 'set_reply'
-  | 'ignored';
+export type ParsedUplinkKind = 'property' | 'event' | 'service_reply' | 'set_reply' | 'ignored';
 
 export interface ParsedUplinkMessage {
   kind: ParsedUplinkKind;
@@ -161,10 +156,7 @@ async function loadThingModel(productId: number): Promise<ThingModel> {
   );
 }
 
-async function resolveDevice(
-  productKey: string,
-  deviceId: string,
-): Promise<DeviceItem | null> {
+async function resolveDevice(productKey: string, deviceId: string): Promise<DeviceItem | null> {
   const device = await deviceService.getByDeviceId(deviceId);
   if (!device || device.status === 'disabled' || device.productKey !== productKey) {
     return null;
@@ -278,7 +270,8 @@ async function handleDeviceEvent(input: {
 
   await touchDevice(device);
   await metricsService.recordMessage(device.id);
-  events.emit(PlatformEvents.DEVICE_EVENT, {    device,
+  events.emit(PlatformEvents.DEVICE_EVENT, {
+    device,
     eventId: message.identifier,
     params,
     level,
@@ -286,10 +279,61 @@ async function handleDeviceEvent(input: {
   } satisfies DeviceEventPayload);
 }
 
+const OTA_PROGRESS_RE = /^iot\/([^/]+)\/([^/]+)\/thing\/ota\/progress$/;
+
+/** OTA 进度上报：解析后交给事件总线，OTA 服务订阅处理，避免与 ingest 形成循环依赖 */
+async function handleOtaProgress(topic: string, payload: Buffer): Promise<void> {
+  const match = OTA_PROGRESS_RE.exec(topic);
+  if (!match) return;
+  const productKey = match[1]!;
+  const deviceId = match[2]!;
+  const body = parseBody(payload);
+  if (!body) {
+    log.warn({ topic }, 'OTA 进度报文不是合法 JSON');
+    return;
+  }
+
+  const device = await resolveDevice(productKey, deviceId);
+  if (!device) {
+    log.warn({ deviceId }, '忽略未知或已停用设备的 OTA 进度');
+    return;
+  }
+
+  const status = String(body.status ?? '');
+  if (!['downloading', 'installing', 'success', 'failed'].includes(status)) {
+    log.warn({ deviceId, status }, '忽略未知的 OTA 进度状态');
+    return;
+  }
+  const taskId = Number(body.taskId);
+  if (!Number.isInteger(taskId) || taskId <= 0) {
+    log.warn({ deviceId }, 'OTA 进度缺少有效 taskId');
+    return;
+  }
+
+  const rawProgress = Number(body.progress);
+  const progressPayload: OtaProgressPayload = {
+    taskId,
+    taskDeviceId: Number.isFinite(Number(body.taskDeviceId))
+      ? Number(body.taskDeviceId)
+      : undefined,
+    status: status as OtaProgressPayload['status'],
+    progress: Number.isFinite(rawProgress) ? rawProgress : undefined,
+    error: typeof body.error === 'string' ? body.error : undefined,
+  };
+
+  await touchDevice(device);
+  await metricsService.recordMessage(device.id);
+  events.emit(PlatformEvents.OTA_PROGRESS, { device, payload: progressPayload });
+}
+
 async function dispatchMessage(topic: string, payload: Buffer): Promise<void> {
   try {
     if (topic.startsWith('$SYS/')) {
       await handleSysEvent(topic, payload);
+      return;
+    }
+    if (topic.includes('/thing/ota/')) {
+      await handleOtaProgress(topic, payload);
       return;
     }
     const parsed = parseThingTopic(topic);

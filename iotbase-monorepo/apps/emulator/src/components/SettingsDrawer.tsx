@@ -2,10 +2,20 @@
 
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertTriangle, RefreshCw, Save, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Download,
+  HardDrive,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { engine } from '@/lib/engine';
 import { useEmulatorStore } from '@/lib/store';
 import { toast } from '@/lib/toast';
+import type { VirtualDevice } from '@/lib/types';
 import { Segmented } from './controls';
 
 export function SettingsDrawer() {
@@ -14,6 +24,7 @@ export function SettingsDrawer() {
   const setDrawer = useEmulatorStore((state) => state.setDrawer);
   const devices = useEmulatorStore((state) => state.devices);
   const clearDevices = useEmulatorStore((state) => state.clearDevices);
+  const addDevice = useEmulatorStore((state) => state.addDevice);
 
   const [brokerUrl, setBrokerUrl] = useState(settings.brokerUrl);
   const [interval, setIntervalSec] = useState(settings.reportIntervalSec);
@@ -24,6 +35,64 @@ export function SettingsDrawer() {
     engine.reconnectAll();
     toast('success', '设置已保存', '所有设备将按新配置重新连接');
     setDrawer('none');
+  }
+
+  function exportDevices(): void {
+    if (devices.length === 0) {
+      toast('info', '暂无可导出的设备');
+      return;
+    }
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      devices: devices.map((device) => ({
+        ...device,
+        status: 'idle',
+        logs: [],
+        lastError: null,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `iotbase-emulator-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    toast('success', '已导出本机设备', '可在其他浏览器或清空数据后重新导入');
+  }
+
+  async function importDevices(file: File): Promise<void> {
+    try {
+      const parsed = JSON.parse(await file.text()) as { devices?: unknown } | unknown[];
+      const list = Array.isArray(parsed) ? parsed : parsed.devices;
+      if (!Array.isArray(list)) throw new Error('文件格式不正确');
+      let count = 0;
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const device = item as VirtualDevice;
+        if (!device.key || !device.deviceId || !device.productKey || !device.secret) continue;
+        addDevice(
+          {
+            key: device.key,
+            name: device.name || device.deviceId,
+            type: device.type ?? 'generic',
+            productId: device.productId ?? 0,
+            productKey: device.productKey,
+            deviceId: device.deviceId,
+            secret: device.secret,
+            model: device.model ?? { properties: [], services: [], events: [] },
+            createdAt: device.createdAt ?? Date.now(),
+          },
+          device.state ?? {},
+        );
+        count += 1;
+      }
+      engine.connectAll();
+      toast('success', `已导入 ${count} 台设备`, '已保存到本机并开始重新连接');
+    } catch (error) {
+      toast('error', '导入失败', error instanceof Error ? error.message : '文件无法解析');
+    }
   }
 
   function clearAll() {
@@ -124,6 +193,46 @@ export function SettingsDrawer() {
             <RefreshCw size={15} />
             按当前配置重连
           </button>
+
+          <section className="panel space-y-3 p-4">
+            <div className="flex items-center gap-2 text-[12.5px] font-medium text-mist">
+              <HardDrive size={14} className="text-amber" />
+              本机数据与备份
+            </div>
+            <p className="text-[11px] leading-relaxed text-fog">
+              虚拟设备、密钥与设置保存在浏览器 localStorage（
+              <span className="mono text-mist">
+                {typeof window !== 'undefined' ? window.location.origin : ''}
+              </span>
+              ），项目重启不会丢失。清理浏览器数据、使用无痕模式，或切换
+              <span className="mono"> localhost / 127.0.0.1 </span>
+              会看到不同的存储空间。建议定期导出备份。
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="btn btn-ghost h-9 flex-1" onClick={exportDevices}>
+                <Download size={14} />
+                导出设备
+              </button>
+              <label className="btn btn-ghost h-9 flex-1 cursor-pointer">
+                <Upload size={14} />
+                导入设备
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void importDevices(file);
+                    event.currentTarget.value = '';
+                  }}
+                />
+              </label>
+            </div>
+            <p className="text-[10.5px] text-fog/70">
+              当前已保存 <span className="mono text-mist">{devices.length}</span>{' '}
+              台设备；导入同名设备会覆盖本机配置。
+            </p>
+          </section>
 
           <section className="rounded-xl border border-rose/20 bg-rose/5 p-4">
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-rose">

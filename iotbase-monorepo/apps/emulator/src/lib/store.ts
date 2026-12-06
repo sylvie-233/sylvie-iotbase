@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware';
 import type {
   EmulatorSettings,
   PlatformSession,
@@ -38,8 +38,28 @@ interface EmulatorStore {
 
 let logSeq = 0;
 
+type PersistedEmulatorState = Pick<EmulatorStore, 'settings' | 'platform' | 'devices'>;
+
+/**
+ * 防止「hydration 前写入空状态」覆盖已保存设备：
+ * skipHydration 下 store 初始为默认值，若在 rehydrate 完成前触发任意 set，
+ * persist 会把空设备列表写回 localStorage。这里在 hydration 完成前屏蔽 setItem。
+ */
+let storageHydrated = false;
+const rawStorage = createJSONStorage<PersistedEmulatorState>(() => localStorage);
+const guardedStorage: PersistStorage<PersistedEmulatorState> | undefined = rawStorage
+  ? {
+      getItem: rawStorage.getItem,
+      removeItem: rawStorage.removeItem,
+      setItem: (name, value) => {
+        if (!storageHydrated) return;
+        rawStorage.setItem(name, value);
+      },
+    }
+  : undefined;
+
 export const useEmulatorStore = create<EmulatorStore>()(
-  persist(
+  persist<EmulatorStore, [], [], PersistedEmulatorState>(
     (set, get) => ({
       settings: DEFAULT_SETTINGS,
       platform: EMPTY_SESSION,
@@ -53,7 +73,7 @@ export const useEmulatorStore = create<EmulatorStore>()(
       addDevice: (config, state) => {
         const device: VirtualDevice = {
           ...config,
-          status: 'idle',
+          status: 'idle' as const,
           state,
           lastReportAt: null,
           lastInboundAt: null,
@@ -88,10 +108,10 @@ export const useEmulatorStore = create<EmulatorStore>()(
             item.key === key
               ? {
                   ...item,
-                  logs: [
-                    { ...entry, id: `log-${++logSeq}`, at: Date.now() },
-                    ...item.logs,
-                  ].slice(0, 80),
+                  logs: [{ ...entry, id: `log-${++logSeq}`, at: Date.now() }, ...item.logs].slice(
+                    0,
+                    80,
+                  ),
                 }
               : item,
           ),
@@ -113,14 +133,17 @@ export const useEmulatorStore = create<EmulatorStore>()(
     {
       name: 'iotbase_emulator_v1',
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      storage: guardedStorage,
       skipHydration: true,
+      onRehydrateStorage: () => () => {
+        storageHydrated = true;
+      },
       partialize: (state) => ({
         settings: state.settings,
         platform: state.platform,
         devices: state.devices.map((item) => ({
           ...item,
-          status: 'idle',
+          status: 'idle' as const,
           lastError: null,
           logs: [],
         })),

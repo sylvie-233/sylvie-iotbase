@@ -13,6 +13,7 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   UploadCloud,
   Users,
   Webhook,
@@ -123,6 +124,17 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: 'AI 能力',
+    items: [
+      {
+        label: 'AI 助手',
+        to: '/ai',
+        icon: <Sparkles size={16} strokeWidth={1.8} />,
+        permission: 'ai:view',
+      },
+    ],
+  },
+  {
     title: '系统管理',
     items: [
       {
@@ -172,6 +184,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
   if (pathname.startsWith('/alarms/designer')) return 'alarm:manage';
   if (pathname.startsWith('/alarms')) return 'alarm:view';
+  if (pathname.startsWith('/ai')) return 'ai:view';
   if (pathname.startsWith('/system/users')) return 'user:view';
   if (pathname.startsWith('/system/roles')) return 'role:manage';
   if (pathname.startsWith('/system/audit')) return 'audit:view';
@@ -192,6 +205,8 @@ export const pageTitles: Record<string, string> = {
   '/alarms/rules': '告警规则',
   '/alarms/channels': '通知渠道',
   '/alarms/designer': '规则编排',
+  '/ai': 'AI 助手',
+  '/share/scene': '数字孪生大屏',
   '/system/users': '用户管理',
   '/system/roles': '角色权限',
   '/system/audit': '审计日志',

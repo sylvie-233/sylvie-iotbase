@@ -23,6 +23,7 @@ import { TelemetryPage } from './pages/telemetry/TelemetryPage';
 import { ResourcesPage } from './pages/resources/ResourcesPage';
 import { OtaPage } from './pages/ota/OtaPage';
 import { PublicScenePage } from './pages/share/PublicScenePage';
+import { AiPage } from './pages/ai/AiPage';
 
 export default function App() {
   return (
@@ -45,6 +46,7 @@ export default function App() {
           <Route path="device-groups" element={<DeviceGroupsPage />} />
           <Route path="resources" element={<ResourcesPage />} />
           <Route path="ota" element={<OtaPage />} />
+          <Route path="ai" element={<AiPage />} />
           <Route path="scenes" element={<ScenesPage />} />
           <Route path="scenes/:id" element={<SceneDetailPage />} />
           <Route path="telemetry" element={<TelemetryPage />} />

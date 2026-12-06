@@ -188,15 +188,17 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 预设：`src/lib/presets.ts` + `preset-extra.ts` 定义电灯 / 风扇 / 空调 / 传感器 / 插座 / 烟雾 / 门窗 / 窗帘 / 净化器 / 门锁十类模板（物模型 + 默认状态 + 上报/指令行为），添加设备时自动创建「模拟·」开头的产品并写入物模型；已有产品按属性标识符猜测类型，否则为通用设备（按物模型动态生成控制项）。
 - 引擎 `src/lib/engine.ts`：每台设备一个 mqtt client，断线自动重连；周期上报 `property/post`，处理 `property/set` 与 `service/{id}/call` 并发布对应 reply（code 0/200）；本地操作经 `setLocal` 防抖补报；日志与计数写回 store（每设备最多 80 条）。
 - 状态与凭证仅存本机 `localStorage`（`iotbase_emulator_v1`），秘密值不要依赖它做生产安全；移除本机模拟不会删除平台设备。
+- persist 使用 `skipHydration` + 手动 rehydrate；`store.ts` 的 guarded storage 在 hydration 完成前屏蔽 `setItem`，避免启动期任意 set 用空设备列表覆盖已保存数据。设置抽屉提供设备 JSON 导出 / 导入，并提示 `localhost` 与 `127.0.0.1` 属于不同浏览器源。
 - 视觉规范：暗色「工作室」主题（`#060a10` 底 + 琥珀 `#f2b455` / 青 `#5fd0c3` / 冰蓝 `#63b3ff` / 紫 `#a48cff`），CSS/SVG 设备艺术（灯泡发光、风扇随档位变速、空调气流、传感器双环仪表），卡片弹簧入场与指令闪烁动效。
 
 
 ## 数字孪生场景（平面图）
 
-- 表：`iot_scene`（名称/描述/分组/楼层/背景图 data URL/缩略图/画布宽高）与 `iot_scene_device`（场景 + 设备 + 百分比坐标 x/y + 标签/图标，`(scene_id, device_pk)` 唯一）。
+- 表：`iot_scene`（名称/描述/分组/楼层/背景图 data URL/缩略图/画布宽高）、`iot_scene_device`（场景 + 设备 + 百分比坐标 x/y + 标签/图标，`(scene_id, device_pk)` 唯一）与 `iot_scene_share`（token 唯一、名称、`expires_at`、创建人；初始化见 `scripts/init/17-scene-share.sql`）。
 - 平面图以压缩后的 JPEG Data URL 存 MySQL（`MEDIUMTEXT`），不依赖文件卷；列表接口只返回缩略图与墙体/房间绘制数据（用于卡片预览），详情返回完整平面图。
-- API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`POST /api/scenes/{id}/duplicate`（连同平面图/绘制/设备位置复制）、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）、`GET /api/scenes/{id}/alarms`（场景内设备未清除告警）、`GET /api/scenes/{id}/telemetry`（影子 reported + 物模型名称/单位）；列表/详情返回 `groupName`/`floorNo`，详情含同组 `floors` 摘要；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
-- 控制台：`/scenes` 列表（搜索、绘制预览、复制/删除）与 `/scenes/:id` 平面图（`pages/scenes/*`）；平面图叠加未清除告警（节点红圈/数量角标、工具栏汇总、选中设备告警详情，告警中心支持 `?keyword=` 深链）与最新遥测（工具栏「遥测」开关，节点下方显示两个属性值，数据取自影子 reported）；多楼层通过 `group_name` + `floor_no` 将同组场景作为楼层切换（详情页楼层标签、添加楼层，各楼层独立背景/绘制/布局）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，百分比坐标 + 1% 网格吸附、墙体端点吸附）、拖动房间/墙体、房间右下角缩放、墙体端点编辑、50%–200% 画布缩放、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
+- API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`POST /api/scenes/{id}/duplicate`（连同平面图/绘制/设备位置复制）、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）、`GET /api/scenes/{id}/alarms`（场景内设备未清除告警）、`GET /api/scenes/{id}/telemetry`（影子 reported + 物模型名称/单位）、`GET/POST /api/scenes/{id}/shares`、`DELETE /api/scenes/{id}/shares/{shareId}`；列表/详情返回 `groupName`/`floorNo`，详情含同组 `floors` 摘要；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
+- 公开分享：`GET /api/public/scenes/{token}`（完整场景）与 `GET /api/public/scenes/{token}/live`（告警 / 遥测 / 设备状态），仅 GET 且在 auth 的 `PUBLIC_SCENE_RE` 放行；token 为 `randomBytes(24).toString('base64url')`，`expires_at` 为空表示永久。
+- 控制台：`/scenes` 列表（搜索、绘制预览、复制/删除）与 `/scenes/:id` 平面图（`pages/scenes/*`）；平面图叠加未清除告警（节点红圈/数量角标、工具栏汇总、选中设备告警详情，告警中心支持 `?keyword=` 深链）与最新遥测（工具栏「遥测」开关，节点下方显示两个属性值，数据取自影子 reported）；多楼层通过 `group_name` + `floor_no` 将同组场景作为楼层切换（详情页楼层标签、添加楼层，各楼层独立背景/绘制/布局）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，百分比坐标 + 1% 网格吸附、墙体端点吸附）、拖动房间/墙体、房间右下角缩放、墙体端点编辑、50%–200% 画布缩放、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。告警节点带 `scene-alarm-ring` 脉冲与 `scene-alarm-pulse` 顶部图标，工具栏「告警声」用 Web Audio 播放新告警提示音；「整理布局」支持网格 / 等距 / 居中，房间与墙体支持 Ctrl+C / Ctrl+V 复制粘贴。`/share/scene/:token` 为公开只读大屏（`pages/share/PublicScenePage.tsx`），展示平面图、状态、告警浮层、遥测、提示音与全屏，10 秒刷新。
 
 ## 资源库（设备模板 / 部件 / 素材）
 

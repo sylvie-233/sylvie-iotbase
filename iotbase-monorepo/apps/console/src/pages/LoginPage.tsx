@@ -26,8 +26,8 @@ export function LoginPage() {
   const from = (location.state as { from?: string } | null)?.from ?? '/';
 
   useEffect(() => {
-    if (token) navigate('/', { replace: true });
-  }, [token, navigate]);
+    if (token) navigate(from, { replace: true });
+  }, [token, from, navigate]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();

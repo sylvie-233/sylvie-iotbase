@@ -8,6 +8,8 @@ interface ModalProps {
   title: string;
   description?: string;
   width?: string;
+  /** false 时只能通过页脚按钮关闭（用于一次性密钥等不可恢复内容） */
+  dismissible?: boolean;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -21,6 +23,7 @@ export function Modal({
   title,
   description,
   width = 'max-w-[480px]',
+  dismissible = true,
   onClose,
   footer,
   children,
@@ -48,9 +51,11 @@ export function Modal({
     const focusTimer = window.setTimeout(() => preferred?.focus(), 30);
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // 输入法组词期间的 Esc / Tab 交给输入法处理，避免误关弹窗
+      if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onCloseRef.current();
+        if (dismissible) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -76,13 +81,13 @@ export function Modal({
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus?.();
     };
-  }, [open]);
+  }, [open, dismissible]);
 
   if (!open) return null;
 
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-ink-950/45 px-4 py-10">
-      <div className="absolute inset-0" onClick={onClose} aria-hidden />
+      <div className="absolute inset-0" onClick={dismissible ? onClose : undefined} aria-hidden />
       <div
         ref={panelRef}
         role="dialog"
@@ -98,13 +103,15 @@ export function Modal({
             <h3 className="text-[14px] font-semibold text-ink-900">{title}</h3>
             {description && <p className="mt-0.5 text-[12px] text-slate-600">{description}</p>}
           </div>
-          <button
-            className="rounded-xs p-1 text-slate-400 hover:bg-mist-50 hover:text-slate-600"
-            onClick={onClose}
-            aria-label="关闭"
-          >
-            <X size={16} />
-          </button>
+          {dismissible && (
+            <button
+              className="rounded-xs p-1 text-slate-400 hover:bg-mist-50 hover:text-slate-600"
+              onClick={onClose}
+              aria-label="关闭"
+            >
+              <X size={16} />
+            </button>
+          )}
         </div>
         <div className="px-5 py-4">{children}</div>
         {footer && (

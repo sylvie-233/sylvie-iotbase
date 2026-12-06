@@ -7,3 +7,13 @@ export function emulatorUrl(): string {
   const host = window.location.hostname || 'localhost';
   return `http://${host}:3002`;
 }
+
+/** 从品牌配置的 broker 地址中提取端口，解析失败时回退到 1883 */
+export function mqttPort(broker: string): string {
+  try {
+    const url = new URL(broker.includes('://') ? broker : `mqtt://${broker}`);
+    return url.port || (url.protocol === 'mqtts:' || url.protocol === 'wss:' ? '8883' : '1883');
+  } catch {
+    return '1883';
+  }
+}

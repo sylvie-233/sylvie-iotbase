@@ -18,6 +18,7 @@ import { useLiveStore } from '@/stores/live';
 import { UserMenu } from './UserMenu';
 import { CommandPalette } from './CommandPalette';
 import { useBranding } from '@/hooks/useBranding';
+import { mqttPort } from '@/lib/links';
 import { useHealth } from '@/hooks/useHealth';
 import { ToastViewport } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
@@ -203,6 +204,7 @@ function Topbar({
   onOpenPalette: () => void;
 }) {
   const { data } = useHealth();
+  const branding = useBranding();
   const liveStatus = useLiveStore((state) => state.status);
 
   const liveMeta =
@@ -257,7 +259,7 @@ function Topbar({
         </button>
         <span className="hidden items-center gap-1.5 text-[12px] text-slate-600 xl:flex">
           <Radio size={13} className="text-slate-400" />
-          <span className="font-mono">MQTT :1883</span>
+          <span className="font-mono">MQTT :{mqttPort(branding.broker)}</span>
         </span>
         <span
           className="flex items-center gap-1.5 text-[12px] text-slate-600"

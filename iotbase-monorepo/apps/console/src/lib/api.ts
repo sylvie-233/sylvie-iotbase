@@ -44,6 +44,20 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
   return qs ? `${url}?${qs}` : url;
 }
 
+function handleUnauthorized(path: string, status: number): void {
+  if (status === 401 && !path.includes('/auth/login')) {
+    setToken(null);
+    window.dispatchEvent(new Event('iotbase:unauthorized'));
+  }
+}
+
+function readEnvelope<T>(raw: unknown, status: number): ApiEnvelope<T> {
+  if (!raw || typeof raw !== 'object' || typeof (raw as ApiEnvelope<T>).code !== 'number') {
+    throw new ApiError(`服务响应异常（HTTP ${status}）`, -1, status);
+  }
+  return raw as ApiEnvelope<T>;
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, query, headers, ...rest } = options;
   const token = getToken();
@@ -58,19 +72,49 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  let envelope: ApiEnvelope<T> | null = null;
+  let payload: unknown = null;
   try {
-    envelope = (await response.json()) as ApiEnvelope<T>;
+    payload = await response.json();
   } catch {
     throw new ApiError(`服务响应异常（HTTP ${response.status}）`, -1, response.status);
   }
+  const envelope = readEnvelope<T>(payload, response.status);
 
   if (!response.ok || envelope.code !== 200) {
-    if (response.status === 401 && !path.includes('/auth/login')) {
-      setToken(null);
-      window.dispatchEvent(new Event('iotbase:unauthorized'));
-    }
+    handleUnauthorized(path, response.status);
     throw new ApiError(envelope.message || '请求失败', envelope.code, response.status);
+  }
+  return envelope.data;
+}
+
+/** multipart 上传（FormData），与 apiRequest 共享响应解包与 401 处理 */
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  options: Omit<RequestOptions, 'body' | 'query'> = {},
+): Promise<T> {
+  const token = getToken();
+  const response = await fetch(buildUrl(path), {
+    ...options,
+    method: options.method ?? 'POST',
+    headers: {
+      Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+    body: formData,
+  });
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError(`上传失败（HTTP ${response.status}）`, -1, response.status);
+  }
+  const envelope = readEnvelope<T>(payload, response.status);
+  if (!response.ok || envelope.code !== 200) {
+    handleUnauthorized(path, response.status);
+    throw new ApiError(envelope.message || '上传失败', envelope.code, response.status);
   }
   return envelope.data;
 }
@@ -85,10 +129,7 @@ export async function downloadFile(
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!response.ok) {
-    if (response.status === 401) {
-      setToken(null);
-      window.dispatchEvent(new Event('iotbase:unauthorized'));
-    }
+    handleUnauthorized(path, response.status);
     let message = `导出失败（HTTP ${response.status}）`;
     try {
       const envelope = (await response.json()) as ApiEnvelope<unknown>;

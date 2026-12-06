@@ -101,6 +101,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (!open) return;
     const handler = (event: KeyboardEvent) => {
+      // 中文输入法组词时按 Enter / Esc 用于选词，不应触发导航或关闭
+      if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();

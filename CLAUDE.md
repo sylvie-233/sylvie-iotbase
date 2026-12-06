@@ -38,7 +38,8 @@
 
 | 路径 | 职责 |
 |---|---|
-| `scripts/docker-compose.yml` | 中间件（MySQL 8 + Redis 7 + EMQX 5 + TDengine 3）；`--profile apps` 额外提供 API / 控制台 / 模拟器容器，`--profile mq` 提供可选 RabbitMQ / Kafka（KRaft）；`init/` 下 SQL 首次启动自动执行 |
+| `scripts/docker-compose.yml` | 中间件（MySQL 8 + Redis 7 + EMQX 5 + TDengine 3）；`--profile apps` 额外提供 API / 控制台 / 模拟器容器，`--profile mq` 提供可选 RabbitMQ / Kafka（KRaft），`--profile obs` 提供 Tempo / Prometheus / Grafana；`init/` 下 SQL 首次启动自动执行 |
+| `scripts/observability/` | Tempo / Prometheus / Grafana 配置、预置看板与告警规则 |
 | `scripts/emqx/emqx.conf` | EMQX 5 认证（HTTP 密码认证）与 ACL（HTTP 授权）配置 |
 | `iotbase-monorepo/apps/api` | Hono API。分层：`routes/` 用 `@hono/zod-openapi` 声明接口 → `controllers/` → `services/` → `sql/` 参数化 SQL。`mqtt/` 为接入与发布，`tsdb/` 为 TDengine 访问，`jobs/` 为定时任务 |
 | `iotbase-monorepo/apps/console` | React + Vite 管理控制台，Tailwind v4 + SWR + Zustand + ECharts |
@@ -48,6 +49,8 @@
 | `packages/cache` | Redis / 内存双后端缓存、限流计数 |
 | `packages/mqtt` | mqtt.js 客户端封装、Topic 约定与通配订阅 |
 | `packages/tsdb` | TDengine REST 客户端（建库建表、写入、查询） |
+| `packages/observability` | OpenTelemetry 初始化 / `withSpan`、Prometheus 指标注册与记录函数 |
+| `packages/queue` | BullMQ 队列 / Worker 封装（Redis 连接、前缀、默认重试） |
 | `packages/logger` | pino 日志，模块子日志 |
 | `packages/utils` | ID / 密钥生成、分页、时间、脱敏等纯函数 |
 
@@ -69,6 +72,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 后台巡检参数：`JOBS_ENABLED` / `DEVICE_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_INTERVAL_MS` / `COMMAND_SWEEP_TIMEOUT_SEC`（见 `apps/api/.env.example`）
 - MQTT 认证自检：`pwsh ./scripts/diagnose-mqtt.ps1`（容器 / EMQX 配置 / 日志 / 容器到宿主回调）或 `pnpm --filter @iotbase/api diagnose:mqtt`；Windows 控制台 UTF-8 由 `apps/api/scripts/console-utf8.mjs` 与 `manage.ps1` 处理
 - 可选消息桥接：`pwsh ./manage.ps1 mq`（RabbitMQ 5672/15672、Kafka 宿主机 29092 / 容器内 9092），规则动作配置 `KAFKA_BROKERS` / `RABBITMQ_URL` 后生效。
+- 可选可观测性：`docker compose -f scripts/docker-compose.yml --profile obs up -d`（Grafana 3003 / Prometheus 9090 / Tempo 3200），`OTEL_ENABLED=true` 后导出链路；规则队列依赖 Redis。
 - 容器化运行：`manage.ps1 stack` 等价于 `docker compose -f scripts/docker-compose.yml --profile apps up -d --build`；仅中间件模式与全栈模式共用数据卷，但端口互斥。
 
 ## 容器化约定
@@ -205,6 +209,15 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 任务创建在事务内写入任务与设备明细（每批 200 行）；在线设备立即发布，离线设备在 `DEVICE_ONLINE` 时由 `dispatchPendingForDevice` 补发。`refreshTask()` 按设备状态聚合计数并给出 running/success/failed/partial；`sweepTimeouts()` 由后台巡检标记超时。
 - 设备 `success` 时更新 `iot_device.firmware_version`；升级前版本与固件 ID 在创建任务时快照，回滚默认选择成功设备的主流前版本。重试只重置 failed/timeout；取消把非终态设备置为 skipped。
 - 控制台 `/ota?tab=firmwares|tasks`；设备模拟器订阅 `thing/ota/upgrade` 并模拟下载 / 安装进度上报。
+
+## 可观测性、规则队列与限流
+
+- `packages/observability`：`initTracing()` 手工初始化 OTel SDK（OTLP HTTP，默认关闭，`OTEL_ENABLED=true` 生效），`withSpan()` 包裹 HTTP / MQTT / 规则动作 / 队列任务；`prom-client` 注册 HTTP、MQTT、限流、规则、队列与错误指标。`GET /api/metrics` 公开（设置 `METRICS_TOKEN` 后需 Bearer），`/api/observability/alerts` 接收 Grafana 告警并转发通知渠道（`OBSERVABILITY_ALERT_TOKEN` 可选）。
+- HTTP 观测中间件在 `middleware/observability.ts`（提取 `traceparent`、写 `x-trace-id`、按 `c.req.routePath` 记录低基数指标）；错误处理器补充 `iotbase_errors_total`。
+- `packages/queue`：BullMQ 封装；`queues/rule.queue.ts` 负责规则动作队列（`RULE_QUEUE_*`），Worker 在 API 进程内启动（`RULE_WORKER_ENABLED`），队列不可用时 `enqueueRuleAction` 返回 `unavailable` 并由 `alarm.service.dispatchActions` 回退同步执行；队列满直接丢弃并记录执行。
+- 规则评估仍在事件循环内；命中后 `dispatchActions` 先做 `rate.rule_actions_per_minute` 限频，再入队。`executeQueued` 重新加载规则与设备后执行 `executeActions`，执行记录 / 命中计数在 Worker 中写入。
+- 限流配置来自 `config/settings.ts` 的 `rate.*` 分组，`rate-limit.service` 进程内缓存 30 秒。MQTT 在 `processMessage` 解析前检查设备 / 产品 TPS；网络动作（http / mqtt / kafka / rabbitmq）在 `executeAction` 中使用 Redis 熔断状态，`ActionCircuitOpenError` 记为 skipped 并计入 `circuit_open` 指标。
+- 观测栈：`docker compose -f scripts/docker-compose.yml --profile obs up -d`；Grafana <http://localhost:3003>（admin/admin），Prometheus 抓取 `host.docker.internal:3000/api/metrics`，Tempo 接收 OTLP 4318。
 
 ## 控制台交互约定
 

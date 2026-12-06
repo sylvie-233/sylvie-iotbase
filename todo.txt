@@ -17,9 +17,12 @@
 - [ ] 多租户：`tenant_id` 贯穿产品 / 设备 / 规则 / 场景 / 用户，租户级数据隔离与配额
 - [x] OTA 固件升级：固件包管理（RustFS / S3）、按产品 / 版本 / 批次下发、进度跟踪、失败重试与回滚
   - 固件包当前存 API 本地目录（`OTA_STORAGE_DIR`，Docker `ota-data` 卷），可通过挂载 RustFS / S3 网关或替换存储适配器接入对象存储。
-- [ ] 可观测性：OpenTelemetry 链路追踪、Prometheus 指标、Grafana 面板、错误告警
-- [ ] 规则执行异步化：规则动作进入队列（BullMQ），控制并发与重试，避免慢 HTTP / Kafka 阻塞 MQTT 消费
-- [ ] 消息与规则限流：设备级 / 产品级 TPS 配额、规则动作速率限制与熔断
+- [x] 可观测性：OpenTelemetry 链路追踪、Prometheus 指标、Grafana 面板、错误告警
+  - `packages/observability`（OTel + Prometheus）、Tempo / Prometheus / Grafana `--profile obs`、预置看板与 4 条告警规则。
+- [x] 规则执行异步化：规则动作进入队列（BullMQ），控制并发与重试，避免慢 HTTP / Kafka 阻塞 MQTT 消费
+  - `packages/queue` + `queues/rule.queue.ts`；Redis 不可用或队列满时降级 / 丢弃并计数。
+- [x] 消息与规则限流：设备级 / 产品级 TPS 配额、规则动作速率限制与熔断
+  - 系统配置「限流与熔断」；网络动作熔断状态存 Redis，熔断期间动作记为跳过。
 
 ## P1 · 时序数据与查询
 
@@ -58,6 +61,7 @@
 - [ ] 对话操控：自然语言查询设备、下发指令、创建规则（Function Calling / 工具调用）
 - [ ] Agent 与 SKILL：可配置工具集、权限边界、会话记忆
 - [ ] 知识库：基于 Redis 的文档切分、检索与引用
+- [ ] MCP接入以及apikey管理
 - [ ] AI 操作审计与人工确认：高风险指令二次确认
 
 ## P2 · 系统配置与运营

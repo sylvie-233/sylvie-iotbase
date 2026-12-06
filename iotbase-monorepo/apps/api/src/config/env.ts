@@ -110,6 +110,20 @@ export const env = {
     alertToken: process.env.OBSERVABILITY_ALERT_TOKEN || undefined,
   },
 
+  ai: {
+    /** API Key 加密密钥，默认复用 JWT_SECRET */
+    secretKey: process.env.AI_SECRET_KEY ?? jwtSecret,
+    /** 没有配置模型时，可用环境变量引导创建默认 DeepSeek 模型 */
+    deepseekApiKey: process.env.DEEPSEEK_API_KEY || undefined,
+    defaultProvider: process.env.AI_DEFAULT_PROVIDER ?? 'deepseek',
+    defaultBaseUrl: process.env.AI_DEFAULT_BASE_URL ?? 'https://api.deepseek.com/v1',
+    defaultModel: process.env.AI_DEFAULT_MODEL ?? 'deepseek-chat',
+    requestTimeoutMs: envInt('AI_REQUEST_TIMEOUT_MS', 90_000),
+    maxToolRounds: envInt('AI_MAX_TOOL_ROUNDS', 5),
+    contextMessages: envInt('AI_CONTEXT_MESSAGES', 30),
+    knowledgeTopK: envInt('AI_KNOWLEDGE_TOP_K', 5),
+  },
+
   queue: {
     /** 规则动作异步队列（依赖 Redis） */
     enabled: envBool('RULE_QUEUE_ENABLED', true) && redisEnabled,

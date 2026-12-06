@@ -22,6 +22,10 @@ export const Permissions = {
   OTA_VIEW: 'ota:view',
   OTA_MANAGE: 'ota:manage',
 
+  AI_VIEW: 'ai:view',
+  AI_CHAT: 'ai:chat',
+  AI_MANAGE: 'ai:manage',
+
   TELEMETRY_VIEW: 'telemetry:view',
 
   ALARM_VIEW: 'alarm:view',

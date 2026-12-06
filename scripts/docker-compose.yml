@@ -271,6 +271,11 @@ services:
       RULE_WORKER_CONCURRENCY: ${RULE_WORKER_CONCURRENCY:-5}
       RULE_QUEUE_ATTEMPTS: ${RULE_QUEUE_ATTEMPTS:-3}
       RULE_QUEUE_MAX_DEPTH: ${RULE_QUEUE_MAX_DEPTH:-5000}
+      # AI：API Key 加密密钥与可选的默认 DeepSeek Key（不会提交到仓库）
+      AI_SECRET_KEY: ${AI_SECRET_KEY:-iotbase-ai-secret-change-me}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      AI_DEFAULT_BASE_URL: ${AI_DEFAULT_BASE_URL:-https://api.deepseek.com/v1}
+      AI_DEFAULT_MODEL: ${AI_DEFAULT_MODEL:-deepseek-chat}
       # Kafka / RabbitMQ 规则动作（配合 --profile mq；未启动时相关动作会失败并记录）
       KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:9092}
       KAFKA_CLIENT_ID: ${KAFKA_CLIENT_ID:-iotbase-api}

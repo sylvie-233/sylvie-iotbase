@@ -12,6 +12,7 @@ import { requestObservability } from './middleware/observability.js';
 import { requestLoggerMiddleware } from './middleware/request-logger.js';
 import { startMqttIngest, stopMqttIngest } from './mqtt/ingest.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
+import { registerAiRoutes } from './routes/ai.routes.js';
 import { registerAlarmRoutes } from './routes/alarm.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerCommandRoutes } from './routes/command.routes.js';
@@ -32,6 +33,7 @@ import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSceneRoutes } from './routes/scene.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
 import { alarmService } from './services/alarm.service.js';
+import { aiMcpService } from './services/ai-mcp.service.js';
 import { mqBridgeService } from './services/mq-bridge.service.js';
 import { otaService } from './services/ota.service.js';
 import { streamService } from './services/stream.service.js';
@@ -73,6 +75,7 @@ async function main(): Promise<void> {
   registerDashboardRoutes(app);
   registerSystemRoutes(app);
   registerSceneRoutes(app);
+  registerAiRoutes(app);
   registerStreamRoutes(app);
 
   app.onError(errorHandler);
@@ -103,7 +106,12 @@ async function main(): Promise<void> {
     server.close();
     await Promise.allSettled([stopRuleQueue(), stopMqttIngest()]);
     await shutdownTracing();
-    await Promise.allSettled([cache.close(), db.close(), mqBridgeService.close()]);
+    await Promise.allSettled([
+      cache.close(),
+      db.close(),
+      mqBridgeService.close(),
+      aiMcpService.closeAll(),
+    ]);
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

@@ -19,6 +19,7 @@ import type {
 } from '@iotbase/types';
 import type { TelemetryLine } from '@/components/telemetry/TelemetryChart';
 import { downloadFile, fetcher } from '@/lib/api';
+import { useBranding } from '@/hooks/useBranding';
 import { EmptyState } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
 import { TelemetryChart } from '@/components/telemetry/TelemetryChart';
@@ -108,7 +109,11 @@ export function TelemetryPage() {
   const identifier = searchParams.get('identifier') ?? '';
   const keywordParam = searchParams.get('keyword') ?? '';
   const rangeParam = searchParams.get('range');
-  const rangeKey: RangeKey = isRangeKey(rangeParam) ? rangeParam : '1h';
+  const branding = useBranding();
+  const defaultRange: RangeKey = isRangeKey(branding.telemetryDefaultRange)
+    ? branding.telemetryDefaultRange
+    : '1h';
+  const rangeKey: RangeKey = isRangeKey(rangeParam) ? rangeParam : defaultRange;
   const mode: ViewMode = searchParams.get('mode') === 'table' ? 'table' : 'chart';
 
   const [searchInput, setSearchInput] = useState(keywordParam);
@@ -168,8 +173,7 @@ export function TelemetryPage() {
   useEffect(() => {
     if (!model) return;
     if (identifier && properties.some((item) => item.identifier === identifier)) return;
-    const preferred =
-      properties.find((item) => NUMERIC_TYPES.has(item.dataType)) ?? properties[0];
+    const preferred = properties.find((item) => NUMERIC_TYPES.has(item.dataType)) ?? properties[0];
     setParams({ identifier: preferred?.identifier ?? null });
   }, [model, properties, identifier, setParams]);
 
@@ -475,9 +479,7 @@ export function TelemetryPage() {
             <button
               className={clsx(
                 'flex items-center gap-1 rounded-[2px] px-2 py-1 text-[11px] transition-colors',
-                mode === 'chart'
-                  ? 'bg-teal-50 text-teal-700'
-                  : 'text-slate-600 hover:bg-mist-50',
+                mode === 'chart' ? 'bg-teal-50 text-teal-700' : 'text-slate-600 hover:bg-mist-50',
               )}
               onClick={() => setParams({ mode: null })}
             >
@@ -487,9 +489,7 @@ export function TelemetryPage() {
             <button
               className={clsx(
                 'flex items-center gap-1 rounded-[2px] px-2 py-1 text-[11px] transition-colors',
-                mode === 'table'
-                  ? 'bg-teal-50 text-teal-700'
-                  : 'text-slate-600 hover:bg-mist-50',
+                mode === 'table' ? 'bg-teal-50 text-teal-700' : 'text-slate-600 hover:bg-mist-50',
               )}
               onClick={() => setParams({ mode: 'table' })}
             >
@@ -553,13 +553,13 @@ export function TelemetryPage() {
             <div className="px-4 pb-4 pt-3">
               {!device || !identifier ? (
                 <div className="rounded-xs border border-dashed border-mist-200 px-4 py-10 text-center text-[12px] text-slate-400">
-                  {device ? '该产品的物模型尚未定义属性，请先在「产品与物模型」中添加属性。' : '请选择设备。'}
+                  {device
+                    ? '该产品的物模型尚未定义属性，请先在「产品与物模型」中添加属性。'
+                    : '请选择设备。'}
                 </div>
               ) : mode === 'chart' && !numeric ? (
                 <div className="flex flex-col items-center justify-center gap-2 rounded-xs border border-dashed border-mist-200 px-4 py-10 text-center">
-                  <p className="text-[12px] text-slate-400">
-                    该属性为非数值类型，无法绘制曲线。
-                  </p>
+                  <p className="text-[12px] text-slate-400">该属性为非数值类型，无法绘制曲线。</p>
                   <button
                     className="btn btn-ghost h-7"
                     onClick={() => setParams({ mode: 'table' })}
@@ -770,8 +770,9 @@ export function TelemetryPage() {
       <div className="flex items-start gap-2 rounded-xs border border-mist-200 bg-white px-4 py-3 text-[11.5px] text-slate-500">
         <BarChart3 size={14} className="mt-0.5 shrink-0 text-slate-400" />
         <p className="leading-relaxed">
-          曲线按所选区间自动降采样（平均值），原始数据最多返回 2000 条，CSV 导出最多 5000 条；数据保留时长由
-          TDengine 保留策略控制。排行与对比最多展示 10 台设备的聚合结果，可同时对比 6 台。
+          曲线按所选区间自动降采样（平均值），原始数据最多返回 2000 条，CSV 导出最多 5000
+          条；数据保留时长由 TDengine 保留策略控制。排行与对比最多展示 10
+          台设备的聚合结果，可同时对比 6 台。
         </p>
       </div>
     </div>

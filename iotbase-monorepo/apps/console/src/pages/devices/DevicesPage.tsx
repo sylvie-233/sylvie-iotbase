@@ -1,16 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
-import {
-  Cpu,
-  Download,
-  ExternalLink,
-  FolderTree,
-  Plus,
-  Search,
-  Upload,
-  X,
-} from 'lucide-react';
+import { Cpu, Download, ExternalLink, FolderTree, Plus, Search, Upload, X } from 'lucide-react';
 import type {
   BatchDeviceResult,
   DeviceCredential,
@@ -21,6 +12,7 @@ import type {
 } from '@iotbase/types';
 import { apiRequest, ApiError, downloadFile, fetcher } from '@/lib/api';
 import { emulatorUrl } from '@/lib/links';
+import { useBranding } from '@/hooks/useBranding';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -33,10 +25,7 @@ import { DeviceCredentialModal } from '@/components/device/DeviceCredentialModal
 
 const PAGE_SIZE = 20;
 
-const statusMeta: Record<
-  string,
-  { label: string; tone: 'teal' | 'amber' | 'coral' | 'slate' }
-> = {
+const statusMeta: Record<string, { label: string; tone: 'teal' | 'amber' | 'coral' | 'slate' }> = {
   online: { label: '在线', tone: 'teal' },
   offline: { label: '离线', tone: 'slate' },
   inactive: { label: '未激活', tone: 'amber' },
@@ -150,7 +139,11 @@ function BatchCreateModal({
         </div>
         <div>
           <label className="label">设备分组</label>
-          <select className="input" value={groupId} onChange={(event) => setGroupId(event.target.value)}>
+          <select
+            className="input"
+            value={groupId}
+            onChange={(event) => setGroupId(event.target.value)}
+          >
             <option value="">未分组</option>
             {groups.map((group) => (
               <option key={group.id} value={group.id}>
@@ -171,6 +164,7 @@ function BatchCreateModal({
 
 export function DevicesPage() {
   const canCreate = usePermission()('device:create');
+  const branding = useBranding();
   const canUpdate = usePermission()('device:update');
   const canDelete = usePermission()('device:delete');
   const [searchParams, setSearchParams] = useSearchParams();
@@ -358,20 +352,21 @@ export function DevicesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            className="btn btn-ghost"
-            href={emulatorUrl()}
-            target="_blank"
-            rel="noreferrer"
-          >
-            设备模拟器
-            <ExternalLink size={13} className="text-slate-400" />
-          </a>
+          {branding.features.emulator && (
+            <a className="btn btn-ghost" href={emulatorUrl()} target="_blank" rel="noreferrer">
+              设备模拟器
+              <ExternalLink size={13} className="text-slate-400" />
+            </a>
+          )}
           <Link to="/device-groups" className="btn btn-ghost">
             <FolderTree size={14} />
             设备分组
           </Link>
-          <button className="btn btn-ghost" onClick={() => void handleExport()} disabled={exporting}>
+          <button
+            className="btn btn-ghost"
+            onClick={() => void handleExport()}
+            disabled={exporting}
+          >
             <Download size={14} />
             {exporting ? '导出中…' : '导出'}
           </button>
@@ -588,7 +583,9 @@ export function DevicesPage() {
                   </td>
                   <td className="hidden lg:table-cell">
                     <div className="flex max-w-[200px] flex-wrap gap-1">
-                      {item.tags.length === 0 && <span className="text-[11px] text-slate-300">—</span>}
+                      {item.tags.length === 0 && (
+                        <span className="text-[11px] text-slate-300">—</span>
+                      )}
                       {item.tags.slice(0, 3).map((tag) => (
                         <Badge key={tag} tone="slate">
                           {tag}
@@ -599,7 +596,9 @@ export function DevicesPage() {
                       )}
                     </div>
                   </td>
-                  <td className="data-num hidden text-[12px] text-slate-600 md:table-cell">{item.lastSeenAt ?? '—'}</td>
+                  <td className="data-num hidden text-[12px] text-slate-600 md:table-cell">
+                    {item.lastSeenAt ?? '—'}
+                  </td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
                       <Link
@@ -715,10 +714,18 @@ export function DevicesPage() {
         onClose={() => setAssignOpen(false)}
         footer={
           <>
-            <button className="btn btn-ghost" onClick={() => setAssignOpen(false)} disabled={assigning}>
+            <button
+              className="btn btn-ghost"
+              onClick={() => setAssignOpen(false)}
+              disabled={assigning}
+            >
               取消
             </button>
-            <button className="btn btn-primary" onClick={() => void handleAssignGroup()} disabled={assigning}>
+            <button
+              className="btn btn-primary"
+              onClick={() => void handleAssignGroup()}
+              disabled={assigning}
+            >
               {assigning ? '保存中…' : '保存'}
             </button>
           </>

@@ -17,6 +17,7 @@ import { useLiveStream } from '@/hooks/useLiveStream';
 import { useLiveStore } from '@/stores/live';
 import { UserMenu } from './UserMenu';
 import { CommandPalette } from './CommandPalette';
+import { useBranding } from '@/hooks/useBranding';
 import { useHealth } from '@/hooks/useHealth';
 import { ToastViewport } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
@@ -37,14 +38,9 @@ function usePageTitle(): string {
   );
 }
 
-function Sidebar({
-  collapsed,
-  onCloseMobile,
-}: {
-  collapsed: boolean;
-  onCloseMobile: () => void;
-}) {
+function Sidebar({ collapsed, onCloseMobile }: { collapsed: boolean; onCloseMobile: () => void }) {
   const can = usePermission();
+  const branding = useBranding();
   const visibleGroups = navGroups
     .map((group) => ({
       ...group,
@@ -68,8 +64,10 @@ function Sidebar({
       >
         <BrandMark size={30} />
         <div className={clsx('leading-none', collapsed && 'lg:hidden')}>
-          <div className="text-[15px] font-semibold tracking-tight text-white">iotbase</div>
-          <div className="mt-1 text-[11px] tracking-wide text-white/45">物联网基础平台</div>
+          <div className="text-[15px] font-semibold tracking-tight text-white">
+            {branding.shortName}
+          </div>
+          <div className="mt-1 text-[11px] tracking-wide text-white/45">{branding.tagline}</div>
         </div>
         <button
           className="ml-auto rounded-xs p-1 text-white/50 hover:bg-white/10 hover:text-white lg:hidden"
@@ -299,6 +297,7 @@ function PermissionDenied({ required }: { required?: string }) {
 export function AppLayout() {
   const location = useLocation();
   const title = usePageTitle();
+  const branding = useBranding();
   useLiveStream();
   const can = usePermission();
   const required = routePermission(location.pathname);
@@ -318,8 +317,8 @@ export function AppLayout() {
   }, [location.pathname]);
 
   useEffect(() => {
-    document.title = `${title} · IoTBase 控制台`;
-  }, [title]);
+    document.title = `${title} · ${branding.platformName} 控制台`;
+  }, [title, branding.platformName]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {

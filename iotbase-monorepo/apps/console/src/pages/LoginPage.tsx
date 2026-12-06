@@ -4,6 +4,7 @@ import { Eye, EyeOff, Radio, ShieldCheck, Waves } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
 import { useAuthStore, type AuthUser } from '@/stores/auth';
 import { BrandMark } from '@/components/layout/BrandMark';
+import { useBranding } from '@/hooks/useBranding';
 
 interface LoginResult {
   token: string;
@@ -13,6 +14,7 @@ interface LoginResult {
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const branding = useBranding();
   const token = useAuthStore((state) => state.token);
   const setSession = useAuthStore((state) => state.setSession);
   const [username, setUsername] = useState('');
@@ -52,8 +54,8 @@ export function LoginPage() {
         <div className="flex items-center gap-2.5">
           <BrandMark size={30} />
           <div className="leading-none">
-            <div className="text-[15px] font-semibold tracking-tight">iotbase</div>
-            <div className="mt-1 text-[11px] tracking-wide text-white/45">物联网基础平台</div>
+            <div className="text-[15px] font-semibold tracking-tight">{branding.shortName}</div>
+            <div className="mt-1 text-[11px] tracking-wide text-white/45">{branding.tagline}</div>
           </div>
         </div>
 
@@ -83,7 +85,7 @@ export function LoginPage() {
         </div>
 
         <div className="flex items-center justify-between border-t border-white/[0.06] pt-4">
-          <span className="font-mono text-[11px] text-white/30">MQTT mqtt://localhost:1883</span>
+          <span className="font-mono text-[11px] text-white/30">MQTT {branding.broker}</span>
           <span className="font-mono text-[11px] text-white/30">v0.1.0</span>
         </div>
       </section>
@@ -92,11 +94,18 @@ export function LoginPage() {
         <div className="w-full max-w-[340px]">
           <div className="mb-8 flex items-center gap-2.5 lg:hidden">
             <BrandMark size={28} />
-            <span className="text-[15px] font-semibold tracking-tight text-ink-900">iotbase</span>
+            <span className="text-[15px] font-semibold tracking-tight text-ink-900">
+              {branding.shortName}
+            </span>
           </div>
 
           <h2 className="text-[20px] font-semibold tracking-tight text-ink-900">登录控制台</h2>
           <p className="mt-1.5 text-[13px] text-slate-600">使用平台账号进入设备管理控制台</p>
+          {branding.loginNotice && (
+            <div className="mt-3 rounded-xs border border-amber-100 bg-amber-100/40 px-3 py-2 text-[12px] leading-relaxed text-amber-600">
+              {branding.loginNotice}
+            </div>
+          )}
 
           <form className="mt-7 space-y-4" onSubmit={handleSubmit}>
             <div>

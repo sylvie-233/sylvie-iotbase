@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { CornerDownLeft, ExternalLink, MonitorSmartphone, Search } from 'lucide-react';
 import { navGroups } from './nav';
 import { usePermission } from '@/components/auth/AuthProvider';
+import { useBranding } from '@/hooks/useBranding';
 import { emulatorUrl } from '@/lib/links';
 import { clsx } from 'clsx';
 
@@ -17,15 +18,10 @@ interface PaletteItem {
   run: () => void;
 }
 
-export function CommandPalette({
-  open,
-  onClose,
-}: {
-  open: boolean;
-  onClose: () => void;
-}) {
+export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
   const can = usePermission();
+  const branding = useBranding();
   const inputRef = useRef<HTMLInputElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
@@ -65,20 +61,22 @@ export function CommandPalette({
         }
       }
     }
-    result.push({
-      id: 'emulator',
-      label: '打开设备模拟器',
-      group: '工具',
-      keywords: 'emulator 模拟器 device studio 虚拟设备',
-      icon: <MonitorSmartphone size={16} strokeWidth={1.8} />,
-      external: true,
-      run: () => {
-        window.open(emulatorUrl(), '_blank', 'noopener');
-        onClose();
-      },
-    });
+    if (branding.features.emulator) {
+      result.push({
+        id: 'emulator',
+        label: '打开设备模拟器',
+        group: '工具',
+        keywords: 'emulator 模拟器 device studio 虚拟设备',
+        icon: <MonitorSmartphone size={16} strokeWidth={1.8} />,
+        external: true,
+        run: () => {
+          window.open(emulatorUrl(), '_blank', 'noopener');
+          onClose();
+        },
+      });
+    }
     return result;
-  }, [navigate, onClose, can]);
+  }, [navigate, onClose, can, branding.features.emulator]);
 
   const filtered = query.trim()
     ? items.filter((item) => item.keywords.toLowerCase().includes(query.trim().toLowerCase()))

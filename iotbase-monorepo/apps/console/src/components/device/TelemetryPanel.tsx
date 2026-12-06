@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
-import * as echarts from 'echarts';
 import { Activity, Download, LineChart as LineChartIcon } from 'lucide-react';
 import type {
   DeviceItem,
@@ -10,6 +9,7 @@ import type {
 } from '@iotbase/types';
 import { downloadFile, fetcher } from '@/lib/api';
 import { EmptyState } from '@/components/ui/Badge';
+import { TelemetryChart } from '@/components/telemetry/TelemetryChart';
 import { toast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 
@@ -37,91 +37,6 @@ function formatValue(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
-}
-
-function TelemetryChart({
-  series,
-  unit,
-}: {
-  series: TelemetrySeries | undefined;
-  unit: string | null;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-    const chart = echarts.init(containerRef.current);
-    chartRef.current = chart;
-    const observer = new ResizeObserver(() => chart.resize());
-    observer.observe(containerRef.current);
-    return () => {
-      observer.disconnect();
-      chart.dispose();
-      chartRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    const points = (series?.points ?? []).map((point) => [
-      new Date(point.ts.replace(' ', 'T')).getTime(),
-      point.value,
-    ]);
-
-    chart.setOption(
-      {
-        animationDuration: 300,
-        grid: { left: 12, right: 16, top: 18, bottom: 26, containLabel: true },
-        tooltip: {
-          trigger: 'axis',
-          backgroundColor: '#071521',
-          borderWidth: 0,
-          textStyle: { color: '#e8f0f0', fontSize: 11 },
-          formatter: (params: unknown) => {
-            const list = params as Array<{ value: [number, number]; axisValueLabel: string }>;
-            const item = list[0];
-            if (!item) return '';
-            return `${item.axisValueLabel}<br/><span style="font-family:monospace">${item.value[1]}${
-              unit ? ` ${unit}` : ''
-            }</span>`;
-          },
-        },
-        xAxis: {
-          type: 'time',
-          axisLine: { lineStyle: { color: '#dde8e8' } },
-          axisTick: { show: false },
-          axisLabel: { color: '#8ea1ad', fontSize: 10, hideOverlap: true },
-          splitLine: { show: false },
-        },
-        yAxis: {
-          type: 'value',
-          scale: true,
-          axisLabel: { color: '#8ea1ad', fontSize: 10 },
-          splitLine: { lineStyle: { color: '#eef4f4' } },
-        },
-        series: [
-          {
-            type: 'line',
-            data: points,
-            smooth: true,
-            symbol: 'none',
-            lineStyle: { color: '#0e7c7b', width: 1.6 },
-            areaStyle: {
-              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                { offset: 0, color: 'rgba(14,124,123,0.18)' },
-                { offset: 1, color: 'rgba(14,124,123,0.01)' },
-              ]),
-            },
-          },
-        ],
-      },
-      { notMerge: true },
-    );
-  }, [series, unit]);
-
-  return <div ref={containerRef} className="h-[240px] w-full" />;
 }
 
 export function TelemetryPanel({ device }: { device: DeviceItem }) {

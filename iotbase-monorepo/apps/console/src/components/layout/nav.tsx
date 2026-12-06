@@ -78,8 +78,8 @@ export const navGroups: NavGroup[] = [
     items: [
       {
         label: '时序数据',
+        to: '/telemetry',
         icon: <LineChart size={16} strokeWidth={1.8} />,
-        disabled: true,
         permission: 'telemetry:view',
       },
       {
@@ -151,6 +151,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/products')) return 'product:view';
   if (pathname.startsWith('/device-groups')) return 'device:view';
   if (pathname.startsWith('/scenes')) return 'scene:view';
+  if (pathname.startsWith('/telemetry')) return 'telemetry:view';
   if (pathname.startsWith('/devices')) return 'device:view';
   if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
   if (pathname.startsWith('/alarms/designer')) return 'alarm:manage';
@@ -168,6 +169,7 @@ export const pageTitles: Record<string, string> = {
   '/devices': '设备管理',
   '/device-groups': '设备分组',
   '/scenes': '数字孪生',
+  '/telemetry': '时序数据',
   '/alarms': '告警中心',
   '/alarms/rules': '告警规则',
   '/alarms/channels': '通知渠道',

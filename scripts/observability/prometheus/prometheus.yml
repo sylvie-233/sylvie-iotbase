@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # API 在宿主机（pnpm dev）或容器（--profile apps）时均通过发布端口 3000 抓取
+  - job_name: iotbase-api
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ['host.docker.internal:3000']
+        labels:
+          service: iotbase-api

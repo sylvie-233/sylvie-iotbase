@@ -1,0 +1,195 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: iotbase-webhook
+    receivers:
+      - uid: iotbase-webhook
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: $ALERT_WEBHOOK_URL
+          httpMethod: POST
+          maxAlerts: 10
+
+policies:
+  - orgId: 1
+    receiver: iotbase-webhook
+    group_by: ['alertname']
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+
+groups:
+  - orgId: 1
+    name: iotbase-api
+    folder: IoTBase
+    interval: 1m
+    rules:
+      - uid: iotbase-api-5xx
+        title: API 5xx 比例过高
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: sum(rate(iotbase_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(iotbase_http_requests_total[5m])), 0.001)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.02]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: API 5xx 比例超过 2%
+          description: 最近 5 分钟 HTTP 5xx 请求占比超过 2%，请检查 API 日志与依赖服务。
+        labels:
+          severity: critical
+
+      - uid: iotbase-rule-action-failures
+        title: 规则动作失败率过高
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: sum(rate(iotbase_rule_actions_total{outcome="failure"}[5m])) / clamp_min(sum(rate(iotbase_rule_actions_total[5m])), 0.001)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.2]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: 规则动作失败率超过 20%
+          description: 检查 HTTP / Kafka / RabbitMQ 目标、网络与熔断状态。
+        labels:
+          severity: warning
+
+      - uid: iotbase-rule-queue-backlog
+        title: 规则动作队列积压
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: sum(iotbase_rule_queue_depth{state=~"waiting|active|delayed"})
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [1000]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: 规则动作队列积压超过 1000
+          description: 考虑提高 RULE_WORKER_CONCURRENCY 或检查下游动作延迟。
+        labels:
+          severity: warning
+
+      - uid: iotbase-message-drops
+        title: MQTT 消息被限流丢弃
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: sum(rate(iotbase_mqtt_messages_dropped_total[5m]))
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [1]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                  type: query
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: 设备 / 产品 TPS 限流持续触发
+          description: 检查 rate.device_tps / rate.product_tps 配置与设备上报频率。
+        labels:
+          severity: warning

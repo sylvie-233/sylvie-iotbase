@@ -9,12 +9,17 @@
 
 `--profile apps` 额外提供三端容器：API（3000）、控制台（3001，Nginx）、模拟器（3002，Next standalone）。
 
+`--profile obs` 额外提供可观测性容器：Grafana（3003，admin / admin）、Prometheus（9090）、Tempo（3200，OTLP 4317/4318）。
+
 ```bash
 # 仅中间件（配合本机 pnpm dev 热更新）
 docker compose -f scripts/docker-compose.yml up -d
 
 # 全栈（中间件 + API + 控制台 + 模拟器，首次会构建镜像）
 docker compose -f scripts/docker-compose.yml --profile apps up -d --build
+
+# 可观测性（Tempo / Prometheus / Grafana）
+docker compose -f scripts/docker-compose.yml --profile obs up -d
 
 # 停止（down 会停止所有 profile 的容器，保留数据卷）
 docker compose -f scripts/docker-compose.yml down

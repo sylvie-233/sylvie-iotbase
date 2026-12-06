@@ -68,11 +68,14 @@ export function PublicScenePage() {
       revalidateOnFocus: true,
     },
   );
-  const { data: live } = useSWR<PublicSceneLive>(
-    token ? `/public/scenes/${token}/live` : null,
-    fetcher,
-    { refreshInterval: 10_000, revalidateOnFocus: true },
-  );
+  const {
+    data: live,
+    error: liveError,
+    mutate: mutateLive,
+  } = useSWR<PublicSceneLive>(token ? `/public/scenes/${token}/live` : null, fetcher, {
+    refreshInterval: 10_000,
+    revalidateOnFocus: true,
+  });
 
   const [selectedPk, setSelectedPk] = useState<number | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -255,10 +258,25 @@ export function PublicScenePage() {
       </header>
 
       <main className="mx-auto w-full max-w-[1680px] px-4 py-4">
+        {liveError && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-200">
+            <span>实时数据已中断：{liveError.message}。当前显示的是最后一次成功获取的状态。</span>
+            <button
+              className="rounded-md border border-rose-300/40 px-2.5 py-1 text-[11.5px] text-rose-100 hover:bg-rose-500/20"
+              onClick={() => void mutateLive()}
+            >
+              重试
+            </button>
+          </div>
+        )}
         <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
           <span className="flex items-center gap-1">
-            <span className="scene-live-dot" />
-            实时刷新 · 10 秒
+            <span
+              className={
+                liveError ? 'inline-block h-2 w-2 rounded-full bg-rose-400' : 'scene-live-dot'
+              }
+            />
+            {liveError ? '实时刷新已中断' : '实时刷新 · 10 秒'}
           </span>
           <span>·</span>
           <span>{devices.length} 台设备</span>

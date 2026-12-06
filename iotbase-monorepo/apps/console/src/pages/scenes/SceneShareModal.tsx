@@ -108,7 +108,7 @@ export function SceneShareModal({
       >
         <div className="space-y-4">
           <div className="rounded-xs border border-mist-200 bg-mist-50/50 p-3">
-            <div className="grid grid-cols-[1fr_140px_auto] gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_140px_auto]">
               <div>
                 <label className="label">名称（可选）</label>
                 <input

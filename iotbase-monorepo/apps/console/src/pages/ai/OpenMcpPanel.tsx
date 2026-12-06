@@ -193,6 +193,7 @@ function CreatedKeyModal({
       open={result !== null}
       title="API Key 已创建"
       description="请立即复制并妥善保存，关闭后将无法再次查看明文。"
+      dismissible={false}
       onClose={onClose}
       footer={
         <button className="btn btn-primary" onClick={onClose}>

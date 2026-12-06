@@ -201,7 +201,12 @@ export function KnowledgePanel() {
   }, [activeId, bases]);
 
   const activeBase = bases?.find((item) => item.id === activeId) ?? null;
-  const { data: documents, mutate: mutateDocuments } = useSWR<AiDocumentItem[]>(
+  const {
+    data: documents,
+    isLoading: documentsLoading,
+    error: documentsError,
+    mutate: mutateDocuments,
+  } = useSWR<AiDocumentItem[]>(
     activeId ? `/ai/knowledge-bases/${activeId}/documents` : null,
     fetcher,
   );
@@ -321,7 +326,7 @@ export function KnowledgePanel() {
                   </div>
                 </div>
                 <button
-                  className="rounded p-1 text-slate-300 opacity-0 hover:bg-coral-100/40 hover:text-coral-600 group-hover:opacity-100"
+                  className="rounded p-1 text-slate-300 transition-colors hover:bg-coral-100/40 hover:text-coral-600"
                   onClick={(event) => {
                     event.stopPropagation();
                     setDeletingBase(base);
@@ -412,9 +417,24 @@ export function KnowledgePanel() {
             <div className="panel">
               <div className="panel-head">
                 <div className="panel-title">文档</div>
-                <span className="text-[11px] text-slate-400">{documents?.length ?? 0} 篇</span>
+                <span className="text-[11px] text-slate-400">
+                  {documentsLoading && !documents ? '加载中…' : `${documents?.length ?? 0} 篇`}
+                </span>
               </div>
-              {(documents?.length ?? 0) === 0 ? (
+              {documentsError ? (
+                <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+                  <p className="text-[12px] text-coral-600">
+                    文档加载失败：{documentsError.message}
+                  </p>
+                  <button className="btn btn-ghost h-7" onClick={() => void mutateDocuments()}>
+                    重试
+                  </button>
+                </div>
+              ) : documentsLoading && !documents ? (
+                <div className="px-4 py-8 text-center text-[12px] text-slate-400">
+                  正在加载文档…
+                </div>
+              ) : (documents?.length ?? 0) === 0 ? (
                 <div className="px-4 py-8 text-center text-[12px] text-slate-400">
                   暂无文档，点击「添加文档」粘贴内容
                 </div>

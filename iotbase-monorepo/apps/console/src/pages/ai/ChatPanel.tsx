@@ -429,7 +429,7 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
                   </div>
                 </div>
                 <button
-                  className="rounded p-1 text-slate-300 opacity-0 transition-opacity hover:bg-coral-100/40 hover:text-coral-600 group-hover:opacity-100"
+                  className="rounded p-1 text-slate-300 transition-colors hover:bg-coral-100/40 hover:text-coral-600"
                   onClick={(event) => {
                     event.stopPropagation();
                     setDeleting(conversation);
@@ -549,6 +549,8 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
                 disabled={!activeId || sending}
                 rows={1}
                 onKeyDown={(event) => {
+                  // 中文输入法用 Enter 确认候选词时不要发送消息
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
                     void sendMessage();

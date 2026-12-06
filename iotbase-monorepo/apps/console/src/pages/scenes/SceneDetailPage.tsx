@@ -217,6 +217,30 @@ export function SceneDetailPage() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
+  // 站内 Link（侧栏、返回、设备详情等）不会触发 beforeunload，这里统一拦截
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      if (anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+      const href = anchor.getAttribute('href') ?? '';
+      if (!href || href.startsWith('http') || href.startsWith('#')) return;
+      if (window.confirm('当前场景有未保存修改，确定离开？')) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    document.addEventListener('click', handler, true);
+    return () => document.removeEventListener('click', handler, true);
+  }, [dirty]);
+
+  // 切换楼层复用同一个组件实例，清空上一层的设备 / 绘制选中状态
+  useEffect(() => {
+    setSelectedPk(null);
+    setSelectedDrawingId(null);
+  }, [scenePk]);
+
   const { data: latest } = useSWR<{ items: LatestTelemetryItem[]; updatedAt: string | null }>(
     selectedPk ? `/devices/${selectedPk}/telemetry/latest` : null,
     fetcher,
@@ -770,6 +794,9 @@ export function SceneDetailPage() {
   async function handleCreateFloor(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!scene) return;
+    if (dirty && !window.confirm('当前场景有未保存修改，创建楼层后将离开本页，确定继续？')) {
+      return;
+    }
     const group = newFloorGroup.trim();
     if (!group) {
       toast('请填写建筑 / 楼层组', 'error');
@@ -856,9 +883,9 @@ export function SceneDetailPage() {
       if (drawingDirty) {
         body.drawing = drawing;
       }
-      await apiRequest(`/scenes/${scenePk}`, { method: 'PUT', body });
+      let latest = await apiRequest<SceneDetail>(`/scenes/${scenePk}`, { method: 'PUT', body });
       if (layoutDirty) {
-        await apiRequest(`/scenes/${scenePk}/layout`, {
+        latest = await apiRequest<SceneDetail>(`/scenes/${scenePk}/layout`, {
           method: 'PUT',
           body: {
             devices: layout.map((item) => ({
@@ -871,6 +898,8 @@ export function SceneDetailPage() {
           },
         });
       }
+      // 先把服务端最新场景写入缓存，再清除 dirty，避免同步 effect 用旧缓存回滚画面
+      await mutate(latest, { revalidate: false });
       toast('场景已保存');
       setLayoutDirty(false);
       setBgDirty(false);

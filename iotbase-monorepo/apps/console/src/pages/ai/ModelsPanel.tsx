@@ -87,11 +87,12 @@ function ModelModal({
 
   function changeProvider(provider: AiProvider): void {
     const preset = PROVIDERS.find((item) => item.value === provider)!;
+    // 切换供应商时始终使用该供应商的默认地址与模型，避免把新 Key 发往旧供应商
     setForm((current) => ({
       ...current,
       provider,
-      baseUrl: current.baseUrl || preset.baseUrl,
-      model: current.model || preset.model,
+      baseUrl: preset.baseUrl,
+      model: preset.model,
     }));
   }
 

@@ -649,3 +649,37 @@ export const sceneDetailSchema = sceneListItemSchema.extend({
   devices: z.array(sceneDeviceSchema),
   floors: z.array(sceneFloorSchema),
 });
+
+export const sceneShareSchema = z.object({
+  id: z.number(),
+  sceneId: z.number(),
+  token: z.string(),
+  name: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const publicScenePayloadSchema = apiResponseSchema(
+  z.object({
+    share: z.object({
+      name: z.string().nullable(),
+      expiresAt: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+    scene: sceneDetailSchema,
+  }),
+);
+
+export const publicSceneLiveSchema = apiResponseSchema(
+  z.object({
+    alarms: z.array(sceneAlarmSchema),
+    telemetry: z.array(sceneTelemetrySchema),
+    devices: z.array(
+      z.object({
+        devicePk: z.number(),
+        status: z.string(),
+        lastSeenAt: z.string().nullable(),
+      }),
+    ),
+  }),
+);

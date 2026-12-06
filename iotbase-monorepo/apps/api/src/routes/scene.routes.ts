@@ -3,15 +3,21 @@ import { Permissions } from '@iotbase/types';
 import type { App } from '../app.js';
 import { requirePermission } from '../middleware/auth.js';
 import {
+  publicSceneTokenParamSchema,
   sceneCreateSchema,
   sceneIdParamSchema,
   sceneLayoutSchema,
+  sceneShareCreateSchema,
+  sceneShareIdParamSchema,
   sceneUpdateSchema,
 } from '../schemas/scene.schema.js';
 import {
+  publicSceneLiveSchema,
+  publicScenePayloadSchema,
   sceneAlarmSchema,
   sceneDetailSchema,
   sceneListItemSchema,
+  sceneShareSchema,
   sceneTelemetrySchema,
 } from '../schemas/models.js';
 import { sceneService } from '../services/scene.service.js';
@@ -183,6 +189,96 @@ const layoutRoute = createRoute({
   },
 });
 
+const listSharesRoute = createRoute({
+  method: 'get',
+  path: '/api/scenes/{id}/shares',
+  tags: ['数字孪生'],
+  summary: '场景分享链接列表',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.SCENE_VIEW)] as const,
+  request: { params: sceneIdParamSchema },
+  responses: {
+    200: {
+      description: '分享链接列表',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.array(sceneShareSchema)) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const createShareRoute = createRoute({
+  method: 'post',
+  path: '/api/scenes/{id}/shares',
+  tags: ['数字孪生'],
+  summary: '创建场景只读分享链接',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.SCENE_MANAGE)] as const,
+  request: {
+    params: sceneIdParamSchema,
+    body: { content: { 'application/json': { schema: sceneShareCreateSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '分享链接',
+      content: {
+        'application/json': { schema: apiResponseSchema(sceneShareSchema) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const deleteShareRoute = createRoute({
+  method: 'delete',
+  path: '/api/scenes/{id}/shares/{shareId}',
+  tags: ['数字孪生'],
+  summary: '删除场景分享链接',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.SCENE_MANAGE)] as const,
+  request: { params: sceneShareIdParamSchema },
+  responses: {
+    200: {
+      description: '删除成功',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.object({ id: z.number() })) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const publicSceneRoute = createRoute({
+  method: 'get',
+  path: '/api/public/scenes/{token}',
+  tags: ['数字孪生'],
+  summary: '公开分享场景（只读大屏，无需登录）',
+  request: { params: publicSceneTokenParamSchema },
+  responses: {
+    200: {
+      description: '场景详情与分享信息',
+      content: { 'application/json': { schema: publicScenePayloadSchema } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const publicSceneLiveRoute = createRoute({
+  method: 'get',
+  path: '/api/public/scenes/{token}/live',
+  tags: ['数字孪生'],
+  summary: '公开分享场景实时数据（告警 / 遥测 / 设备状态）',
+  request: { params: publicSceneTokenParamSchema },
+  responses: {
+    200: {
+      description: '实时数据',
+      content: { 'application/json': { schema: publicSceneLiveSchema } },
+    },
+    ...ErrorResponses,
+  },
+});
+
 export function registerSceneRoutes(app: App): void {
   app.openapi(listRoute, async (c) => {
     const scenes = await sceneService.list();
@@ -219,6 +315,35 @@ export function registerSceneRoutes(app: App): void {
     const { id } = c.req.valid('param');
     const telemetry = await sceneService.listTelemetry(Number(id));
     return c.json(okBody(telemetry), 200);
+  });
+
+  app.openapi(listSharesRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const shares = await sceneService.listShares(Number(id));
+    return c.json(okBody(shares), 200);
+  });
+
+  app.openapi(createShareRoute, async (c) => {
+    const { id } = c.req.valid('param');
+    const operator = c.get('user');
+    const share = await sceneService.createShare(Number(id), c.req.valid('json'), operator.id);
+    return c.json(okBody(share, '分享链接已创建'), 200);
+  });
+
+  app.openapi(deleteShareRoute, async (c) => {
+    const { id, shareId } = c.req.valid('param');
+    await sceneService.removeShare(Number(id), Number(shareId));
+    return c.json(okBody({ id: Number(shareId) }, '分享链接已删除'), 200);
+  });
+
+  app.openapi(publicSceneRoute, async (c) => {
+    const scene = await sceneService.getPublicScene(c.req.valid('param').token);
+    return c.json(okBody(scene), 200);
+  });
+
+  app.openapi(publicSceneLiveRoute, async (c) => {
+    const live = await sceneService.getPublicSceneLive(c.req.valid('param').token);
+    return c.json(okBody(live), 200);
   });
 
   app.openapi(alarmsRoute, async (c) => {

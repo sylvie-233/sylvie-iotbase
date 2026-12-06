@@ -69,3 +69,18 @@ export const sceneLayoutSchema = z.object({
 export const sceneIdParamSchema = z.object({
   id: z.string().regex(/^\d+$/, 'ID 必须为数字'),
 });
+
+export const sceneShareIdParamSchema = z.object({
+  id: z.string().regex(/^\d+$/, 'ID 必须为数字'),
+  shareId: z.string().regex(/^\d+$/, '分享 ID 必须为数字'),
+});
+
+export const sceneShareCreateSchema = z.object({
+  name: z.string().max(64).nullish(),
+  /** 0 / 缺省表示永久有效，最大 1 年 */
+  expiresInHours: z.number().int().min(0).max(8760).nullish(),
+});
+
+export const publicSceneTokenParamSchema = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{16,48}$/, '分享令牌不合法'),
+});

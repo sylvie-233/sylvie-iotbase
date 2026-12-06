@@ -30,8 +30,7 @@
   --color-slate-600: #5d7182;
   --color-slate-400: #8ea1ad;
 
-  --font-sans:
-    'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
 
   --radius-xs: 3px;
@@ -243,5 +242,67 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+@layer utilities {
+  .scene-grid {
+    background-color: #08131f;
+    background-image:
+      linear-gradient(rgba(94, 234, 212, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(94, 234, 212, 0.045) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  @keyframes scene-alarm-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  .scene-alarm-pulse {
+    animation: scene-alarm-pulse 1.4s ease-in-out infinite;
+  }
+
+  @keyframes scene-alarm-ring {
+    0% {
+      transform: scale(0.92);
+      opacity: 0.75;
+    }
+    75% {
+      transform: scale(1.55);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(1.55);
+      opacity: 0;
+    }
+  }
+
+  .scene-alarm-ring {
+    border: 2px solid rgba(251, 113, 133, 0.75);
+    animation: scene-alarm-ring 1.6s ease-out infinite;
+  }
+
+  @keyframes scene-live-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.5);
+    }
+    50% {
+      box-shadow: 0 0 0 5px rgba(45, 212, 191, 0);
+    }
+  }
+
+  .scene-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    background: #2dd4bf;
+    animation: scene-live-pulse 1.8s ease-out infinite;
   }
 }

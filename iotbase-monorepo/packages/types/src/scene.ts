@@ -117,3 +117,34 @@ export interface SceneLayoutDevice {
   label?: string | null;
   icon?: string | null;
 }
+
+/** 场景只读分享链接 */
+export interface SceneShareItem {
+  id: number;
+  sceneId: number;
+  token: string;
+  name: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+/** 公开分享页的初始场景数据（含完整平面图） */
+export interface PublicScenePayload {
+  share: {
+    name: string | null;
+    expiresAt: string | null;
+    createdAt: string;
+  };
+  scene: SceneDetail;
+}
+
+/** 公开分享页轮询数据：告警、遥测与设备状态 */
+export interface PublicSceneLive {
+  alarms: SceneAlarmItem[];
+  telemetry: SceneTelemetryItem[];
+  devices: Array<{
+    devicePk: number;
+    status: DeviceStatus;
+    lastSeenAt: string | null;
+  }>;
+}

@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   BellRing,
   Building2,
+  Copy,
   Cpu,
   Download,
   Fan,
@@ -24,7 +25,10 @@ import {
   Move,
   Plus,
   Save,
+  Share2,
   Trash2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
   DeviceItem,
@@ -36,7 +40,9 @@ import type {
   SceneDrawing,
   SceneInput,
   SceneLayoutDevice,
+  SceneRoom,
   SceneTelemetryItem,
+  SceneWall,
 } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
@@ -44,6 +50,7 @@ import { Badge, EmptyState } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
 import { compressImage, exportScenePng } from '@/lib/image';
+import { SceneShareModal } from './SceneShareModal';
 import { clsx } from 'clsx';
 
 const statusMeta: Record<
@@ -96,12 +103,19 @@ export function SceneDetailPage() {
   const canManage = usePermission()('scene:manage');
   const canvasRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const drawingClipboardRef = useRef<
+    { kind: 'room'; room: SceneRoom } | { kind: 'wall'; wall: SceneWall } | null
+  >(null);
 
-  const { data: scene, isLoading, error, mutate } = useSWR<SceneDetail>(
-    Number.isFinite(scenePk) ? `/scenes/${scenePk}` : null,
-    fetcher,
-    { refreshInterval: 10_000, revalidateOnFocus: false },
-  );
+  const {
+    data: scene,
+    isLoading,
+    error,
+    mutate,
+  } = useSWR<SceneDetail>(Number.isFinite(scenePk) ? `/scenes/${scenePk}` : null, fetcher, {
+    refreshInterval: 10_000,
+    revalidateOnFocus: false,
+  });
   const { data: devicesData } = useSWR<Paginated<DeviceItem>>(
     '/devices?page=1&pageSize=200',
     fetcher,
@@ -109,6 +123,9 @@ export function SceneDetailPage() {
   );
 
   const [showTelemetry, setShowTelemetry] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const audioRef = useRef<AudioContext | null>(null);
+  const seenAlarms = useRef<Set<number> | null>(null);
   const { data: sceneTelemetry } = useSWR<SceneTelemetryItem[]>(
     Number.isFinite(scenePk) && showTelemetry ? `/scenes/${scenePk}/telemetry` : null,
     fetcher,
@@ -119,6 +136,39 @@ export function SceneDetailPage() {
     fetcher,
     { refreshInterval: 10_000 },
   );
+
+  function playBeep(): void {
+    try {
+      const context = audioRef.current ?? new AudioContext();
+      audioRef.current = context;
+      void context.resume();
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.1, context.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.3);
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.35);
+    } catch {
+      // 浏览器未允许音频时静默
+    }
+  }
+
+  useEffect(() => {
+    if (!sceneAlarms) return;
+    const current = new Set(sceneAlarms.map((alarm) => alarm.id));
+    if (!seenAlarms.current) {
+      seenAlarms.current = current;
+      return;
+    }
+    if (soundEnabled && [...current].some((id) => !seenAlarms.current!.has(id))) {
+      playBeep();
+    }
+    seenAlarms.current = current;
+  }, [sceneAlarms, soundEnabled]);
 
   const [mode, setMode] = useState<'edit' | 'view'>(canManage ? 'edit' : 'view');
   const [layout, setLayout] = useState<SceneLayoutDevice[]>([]);
@@ -149,6 +199,7 @@ export function SceneDetailPage() {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [addFloorOpen, setAddFloorOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [newFloorName, setNewFloorName] = useState('');
   const [newFloorGroup, setNewFloorGroup] = useState('');
   const [newFloorNo, setNewFloorNo] = useState('2');
@@ -209,8 +260,7 @@ export function SceneDetailPage() {
         source = null;
       }
     }
-    const candidate =
-      source && typeof source === 'object' ? (source as Partial<SceneDrawing>) : {};
+    const candidate = source && typeof source === 'object' ? (source as Partial<SceneDrawing>) : {};
     setDrawing({
       walls: Array.isArray(candidate.walls) ? candidate.walls : [],
       rooms: Array.isArray(candidate.rooms) ? candidate.rooms : [],
@@ -267,10 +317,106 @@ export function SceneDetailPage() {
   }
 
   const selectedMeta = selectedPk ? metaFor(selectedPk) : null;
-  const selectedAlarms = selectedPk ? alarmMap.get(selectedPk) ?? [] : [];
+  const selectedAlarms = selectedPk ? (alarmMap.get(selectedPk) ?? []) : [];
   const selectedLayout = layout.find((item) => item.devicePk === selectedPk) ?? null;
   const selectedRoom = drawing.rooms.find((room) => room.id === selectedDrawingId);
   const selectedWall = drawing.walls.find((wall) => wall.id === selectedDrawingId);
+
+  function duplicateDrawingItem(
+    source: { kind: 'room'; room: SceneRoom } | { kind: 'wall'; wall: SceneWall },
+  ): void {
+    const id = `${source.kind}-${Date.now().toString(36)}`;
+    if (source.kind === 'room') {
+      const room = source.room;
+      const next: SceneRoom = {
+        ...room,
+        id,
+        x: clampPercent(Math.min(100 - room.width, room.x + 3)),
+        y: clampPercent(Math.min(100 - room.height, room.y + 3)),
+        label: room.label ? `${room.label} 副本` : '副本房间',
+      };
+      setDrawing((current) => ({ ...current, rooms: [...current.rooms, next] }));
+    } else {
+      const wall = source.wall;
+      const next: SceneWall = {
+        ...wall,
+        id,
+        x1: clampPercent(wall.x1 + 3),
+        y1: clampPercent(wall.y1 + 3),
+        x2: clampPercent(wall.x2 + 3),
+        y2: clampPercent(wall.y2 + 3),
+      };
+      setDrawing((current) => ({ ...current, walls: [...current.walls, next] }));
+    }
+    setSelectedDrawingId(id);
+    setSelectedPk(null);
+    setDrawingDirty(true);
+  }
+
+  function copySelectedDrawing(): void {
+    if (selectedRoom) {
+      drawingClipboardRef.current = { kind: 'room', room: { ...selectedRoom } };
+      toast('已复制房间，Ctrl / ⌘ + V 粘贴副本');
+    } else if (selectedWall) {
+      drawingClipboardRef.current = { kind: 'wall', wall: { ...selectedWall } };
+      toast('已复制墙体，Ctrl / ⌘ + V 粘贴副本');
+    }
+  }
+
+  useEffect(() => {
+    if (mode !== 'edit') return;
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (event.key === 'Escape') {
+        setSelectedDrawingId(null);
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'c' && selectedDrawingId) {
+        copySelectedDrawing();
+      } else if (key === 'v' && drawingClipboardRef.current) {
+        event.preventDefault();
+        duplicateDrawingItem(drawingClipboardRef.current);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, selectedDrawingId, selectedRoom, selectedWall]);
+
+  function applyLayoutPreset(
+    kind: 'grid' | 'horizontal' | 'vertical' | 'center-x' | 'center-y',
+  ): void {
+    if (layout.length === 0) return;
+    setLayout((current) => {
+      const next = current.map((item) => ({ ...item }));
+      if (kind === 'grid') {
+        for (const item of next) {
+          item.x = clampPercent(Math.round(item.x / 5) * 5);
+          item.y = clampPercent(Math.round(item.y / 5) * 5);
+        }
+      } else if (kind === 'horizontal') {
+        const sorted = [...next].sort((a, b) => a.x - b.x);
+        sorted.forEach((item, index) => {
+          item.x = sorted.length === 1 ? 50 : 5 + (90 * index) / (sorted.length - 1);
+        });
+      } else if (kind === 'vertical') {
+        const sorted = [...next].sort((a, b) => a.y - b.y);
+        sorted.forEach((item, index) => {
+          item.y = sorted.length === 1 ? 50 : 5 + (90 * index) / (sorted.length - 1);
+        });
+      } else if (kind === 'center-x') {
+        for (const item of next) item.x = 50;
+      } else {
+        for (const item of next) item.y = 50;
+      }
+      return next;
+    });
+    setLayoutDirty(true);
+    toast('布局已调整，记得保存场景');
+  }
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { online: 0, offline: 0, inactive: 0, disabled: 0 };
@@ -298,10 +444,7 @@ export function SceneDetailPage() {
       setSelectedPk(device.id);
       return;
     }
-    setLayout((current) => [
-      ...current,
-      { devicePk: device.id, x, y, label: null, icon: null },
-    ]);
+    setLayout((current) => [...current, { devicePk: device.id, x, y, label: null, icon: null }]);
     setLayoutDirty(true);
     setSelectedPk(device.id);
   }
@@ -340,10 +483,7 @@ export function SceneDetailPage() {
     }
   }
 
-  function startMarkerDrag(
-    event: ReactPointerEvent<HTMLButtonElement>,
-    devicePk: number,
-  ): void {
+  function startMarkerDrag(event: ReactPointerEvent<HTMLButtonElement>, devicePk: number): void {
     if (mode !== 'edit' || tool !== 'select') return;
     event.preventDefault();
     event.stopPropagation();
@@ -352,12 +492,8 @@ export function SceneDetailPage() {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const move = (moveEvent: PointerEvent) => {
-      const x = clampPercent(
-        snapValue(((moveEvent.clientX - rect.left) / rect.width) * 100),
-      );
-      const y = clampPercent(
-        snapValue(((moveEvent.clientY - rect.top) / rect.height) * 100),
-      );
+      const x = clampPercent(snapValue(((moveEvent.clientX - rect.left) / rect.width) * 100));
+      const y = clampPercent(snapValue(((moveEvent.clientY - rect.top) / rect.height) * 100));
       setLayout((current) =>
         current.map((item) => (item.devicePk === devicePk ? { ...item, x, y } : item)),
       );
@@ -412,8 +548,7 @@ export function SceneDetailPage() {
     setSelectedDrawingId(null);
     setSelectedPk(null);
 
-    const move = (moveEvent: PointerEvent) =>
-      setDrawPreview(snapPoint(canvasPoint(moveEvent)));
+    const move = (moveEvent: PointerEvent) => setDrawPreview(snapPoint(canvasPoint(moveEvent)));
     const up = (upEvent: PointerEvent) => {
       const end = snapPoint(canvasPoint(upEvent));
       if (tool === 'wall') {
@@ -502,19 +637,11 @@ export function SceneDetailPage() {
     const origin = { x: room.x, y: room.y };
     const move = (moveEvent: PointerEvent) => {
       const point = canvasPoint(moveEvent);
-      const x = Math.min(
-        Math.max(snapValue(origin.x + point.x - start.x), 0),
-        100 - room.width,
-      );
-      const y = Math.min(
-        Math.max(snapValue(origin.y + point.y - start.y), 0),
-        100 - room.height,
-      );
+      const x = Math.min(Math.max(snapValue(origin.x + point.x - start.x), 0), 100 - room.width);
+      const y = Math.min(Math.max(snapValue(origin.y + point.y - start.y), 0), 100 - room.height);
       setDrawing((current) => ({
         ...current,
-        rooms: current.rooms.map((item) =>
-          item.id === room.id ? { ...item, x, y } : item,
-        ),
+        rooms: current.rooms.map((item) => (item.id === room.id ? { ...item, x, y } : item)),
       }));
       setDrawingDirty(true);
     };
@@ -626,10 +753,7 @@ export function SceneDetailPage() {
 
   function openAddFloor(): void {
     if (!scene) return;
-    const maxFloor = Math.max(
-      scene.floorNo || 1,
-      ...scene.floors.map((floor) => floor.floorNo),
-    );
+    const maxFloor = Math.max(scene.floorNo || 1, ...scene.floors.map((floor) => floor.floorNo));
     const group = scene.groupName || scene.name;
     setNewFloorGroup(group);
     setNewFloorNo(String(maxFloor + 1));
@@ -656,9 +780,7 @@ export function SceneDetailPage() {
       toast('楼层号需为 1-999 的整数', 'error');
       return;
     }
-    if (
-      scene.floors.some((floor) => floor.id !== scenePk && floor.floorNo === targetFloor)
-    ) {
+    if (scene.floors.some((floor) => floor.id !== scenePk && floor.floorNo === targetFloor)) {
       toast(`该分组已存在 ${targetFloor}F`, 'error');
       return;
     }
@@ -790,7 +912,9 @@ export function SceneDetailPage() {
   }
 
   if (isLoading) {
-    return <div className="panel px-4 py-16 text-center text-[13px] text-slate-400">正在加载场景…</div>;
+    return (
+      <div className="panel px-4 py-16 text-center text-[13px] text-slate-400">正在加载场景…</div>
+    );
   }
   if (!scene) {
     return (
@@ -862,9 +986,7 @@ export function SceneDetailPage() {
                   title={`${floor.name} · ${floor.deviceCount} 台设备`}
                 >
                   <span className="data-num font-medium">{floor.floorNo}F</span>
-                  <span className="max-w-[90px] truncate text-[10px] opacity-70">
-                    {floor.name}
-                  </span>
+                  <span className="max-w-[90px] truncate text-[10px] opacity-70">{floor.name}</span>
                 </button>
               ))}
               {canManage && (
@@ -913,7 +1035,17 @@ export function SceneDetailPage() {
               </button>
             </>
           )}
-          <button className="btn btn-ghost" onClick={() => void handleExport()} disabled={exporting}>
+          {canManage && (
+            <button className="btn btn-ghost" onClick={() => setShareOpen(true)}>
+              <Share2 size={14} />
+              分享
+            </button>
+          )}
+          <button
+            className="btn btn-ghost"
+            onClick={() => void handleExport()}
+            disabled={exporting}
+          >
             <Download size={14} />
             {exporting ? '导出中…' : '导出 PNG'}
           </button>
@@ -1065,6 +1197,49 @@ export function SceneDetailPage() {
                   <Activity size={12} />
                   遥测
                 </button>
+                <button
+                  className={clsx(
+                    'flex items-center gap-1 rounded-xs border px-2 py-1 text-[11px] transition-colors',
+                    soundEnabled
+                      ? 'border-teal-500 bg-teal-50 text-teal-700'
+                      : 'border-mist-200 text-slate-500 hover:border-mist-300',
+                  )}
+                  onClick={() => {
+                    if (!soundEnabled) {
+                      try {
+                        audioRef.current ??= new AudioContext();
+                        void audioRef.current.resume();
+                      } catch {
+                        // ignore
+                      }
+                    }
+                    setSoundEnabled((current) => !current);
+                  }}
+                  title={soundEnabled ? '关闭新告警提示音' : '开启新告警提示音'}
+                >
+                  {soundEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                  告警声
+                </button>
+                {mode === 'edit' && layout.length > 0 && (
+                  <select
+                    className="input h-7 w-[118px] text-[11px]"
+                    value=""
+                    onChange={(event) => {
+                      const value = event.target.value as
+                        'grid' | 'horizontal' | 'vertical' | 'center-x' | 'center-y' | '';
+                      if (value) applyLayoutPreset(value);
+                      event.currentTarget.value = '';
+                    }}
+                    title="批量整理设备节点位置"
+                  >
+                    <option value="">整理布局</option>
+                    <option value="grid">网格对齐</option>
+                    <option value="horizontal">水平等距</option>
+                    <option value="vertical">垂直等距</option>
+                    <option value="center-x">水平居中</option>
+                    <option value="center-y">垂直居中</option>
+                  </select>
+                )}
               </div>
               <div className="flex items-center gap-2 text-[11px]">
                 {(['online', 'offline', 'inactive', 'disabled'] as DeviceStatus[]).map((status) => (
@@ -1087,76 +1262,74 @@ export function SceneDetailPage() {
             </div>
             <div className="overflow-auto p-3">
               <div style={{ width: `${zoom * 100}%` }}>
-              <div
-                ref={canvasRef}
-                className="relative w-full select-none overflow-hidden rounded-xs border border-mist-200 bg-white"
-                style={{
-                  aspectRatio: `${background.width} / ${background.height}`,
-                  backgroundImage:
-                    'linear-gradient(#eef4f4 1px, transparent 1px), linear-gradient(90deg, #eef4f4 1px, transparent 1px)',
-                  backgroundSize: '32px 32px',
-                }}
-                onDragOver={(event) => {
-                  if (mode === 'edit') event.preventDefault();
-                }}
-                onDrop={handleDrop}
-                onPointerDown={handleCanvasPointerDown}
-                onClick={() => {
-                  setSelectedPk(null);
-                  setSelectedDrawingId(null);
-                }}
-              >
-                {background.dataUrl && (
-                  <img
-                    src={background.dataUrl}
-                    alt={background.fileName ?? scene.name}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-fill"
-                    draggable={false}
-                  />
-                )}
-                <svg
-                  className="pointer-events-none absolute inset-0 z-[5] h-full w-full"
-                  viewBox="0 0 100 100"
-                  preserveAspectRatio="none"
-                  aria-hidden
+                <div
+                  ref={canvasRef}
+                  className="relative w-full select-none overflow-hidden rounded-xs border border-mist-200 bg-white"
+                  style={{
+                    aspectRatio: `${background.width} / ${background.height}`,
+                    backgroundImage:
+                      'linear-gradient(#eef4f4 1px, transparent 1px), linear-gradient(90deg, #eef4f4 1px, transparent 1px)',
+                    backgroundSize: '32px 32px',
+                  }}
+                  onDragOver={(event) => {
+                    if (mode === 'edit') event.preventDefault();
+                  }}
+                  onDrop={handleDrop}
+                  onPointerDown={handleCanvasPointerDown}
+                  onClick={() => {
+                    setSelectedPk(null);
+                    setSelectedDrawingId(null);
+                  }}
                 >
-                  {drawing.rooms.map((room) => (
-                    <g
-                      key={room.id}
-                      className={clsx(
-                        mode === 'edit' && tool === 'select'
-                          ? 'pointer-events-auto cursor-pointer'
-                          : 'pointer-events-none',
-                      )}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedPk(null);
-                        setSelectedDrawingId(room.id);
-                      }}
-                      onPointerDown={(event) => startRoomDrag(event, room)}
-                    >
-                      <rect
-                        x={room.x}
-                        y={room.y}
-                        width={room.width}
-                        height={room.height}
-                        fill="rgba(18,145,143,0.08)"
-                        stroke={selectedDrawingId === room.id ? '#12918f' : '#0e7c7b'}
-                        strokeWidth={selectedDrawingId === room.id ? 2.2 : 1.5}
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <text
-                        x={room.x + 1}
-                        y={room.y + 3.2}
-                        fontSize={2.6}
-                        fill="#0a6463"
-                        className="pointer-events-none select-none"
+                  {background.dataUrl && (
+                    <img
+                      src={background.dataUrl}
+                      alt={background.fileName ?? scene.name}
+                      className="pointer-events-none absolute inset-0 h-full w-full object-fill"
+                      draggable={false}
+                    />
+                  )}
+                  <svg
+                    className="pointer-events-none absolute inset-0 z-[5] h-full w-full"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    aria-hidden
+                  >
+                    {drawing.rooms.map((room) => (
+                      <g
+                        key={room.id}
+                        className={clsx(
+                          mode === 'edit' && tool === 'select'
+                            ? 'pointer-events-auto cursor-pointer'
+                            : 'pointer-events-none',
+                        )}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedPk(null);
+                          setSelectedDrawingId(room.id);
+                        }}
+                        onPointerDown={(event) => startRoomDrag(event, room)}
                       >
-                        {room.label}
-                      </text>
-                      {selectedDrawingId === room.id &&
-                        mode === 'edit' &&
-                        tool === 'select' && (
+                        <rect
+                          x={room.x}
+                          y={room.y}
+                          width={room.width}
+                          height={room.height}
+                          fill="rgba(18,145,143,0.08)"
+                          stroke={selectedDrawingId === room.id ? '#12918f' : '#0e7c7b'}
+                          strokeWidth={selectedDrawingId === room.id ? 2.2 : 1.5}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <text
+                          x={room.x + 1}
+                          y={room.y + 3.2}
+                          fontSize={2.6}
+                          fill="#0a6463"
+                          className="pointer-events-none select-none"
+                        >
+                          {room.label}
+                        </text>
+                        {selectedDrawingId === room.id && mode === 'edit' && tool === 'select' && (
                           <rect
                             x={room.x + room.width - 1.8}
                             y={room.y + room.height - 1.8}
@@ -1170,45 +1343,43 @@ export function SceneDetailPage() {
                             onPointerDown={(event) => startRoomResize(event, room)}
                           />
                         )}
-                    </g>
-                  ))}
-                  {drawing.walls.map((wall) => (
-                    <g
-                      key={wall.id}
-                      className={clsx(
-                        mode === 'edit' && tool === 'select'
-                          ? 'pointer-events-auto cursor-pointer'
-                          : 'pointer-events-none',
-                      )}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedPk(null);
-                        setSelectedDrawingId(wall.id);
-                      }}
-                      onPointerDown={(event) => startWallDrag(event, wall)}
-                    >
-                      <line
-                        x1={wall.x1}
-                        y1={wall.y1}
-                        x2={wall.x2}
-                        y2={wall.y2}
-                        stroke="transparent"
-                        strokeWidth={8}
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <line
-                        x1={wall.x1}
-                        y1={wall.y1}
-                        x2={wall.x2}
-                        y2={wall.y2}
-                        stroke={selectedDrawingId === wall.id ? '#12918f' : '#0b1f33'}
-                        strokeWidth={selectedDrawingId === wall.id ? 2.6 : 2}
-                        strokeLinecap="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      {selectedDrawingId === wall.id &&
-                        mode === 'edit' &&
-                        tool === 'select' && (
+                      </g>
+                    ))}
+                    {drawing.walls.map((wall) => (
+                      <g
+                        key={wall.id}
+                        className={clsx(
+                          mode === 'edit' && tool === 'select'
+                            ? 'pointer-events-auto cursor-pointer'
+                            : 'pointer-events-none',
+                        )}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedPk(null);
+                          setSelectedDrawingId(wall.id);
+                        }}
+                        onPointerDown={(event) => startWallDrag(event, wall)}
+                      >
+                        <line
+                          x1={wall.x1}
+                          y1={wall.y1}
+                          x2={wall.x2}
+                          y2={wall.y2}
+                          stroke="transparent"
+                          strokeWidth={8}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <line
+                          x1={wall.x1}
+                          y1={wall.y1}
+                          x2={wall.x2}
+                          y2={wall.y2}
+                          stroke={selectedDrawingId === wall.id ? '#12918f' : '#0b1f33'}
+                          strokeWidth={selectedDrawingId === wall.id ? 2.6 : 2}
+                          strokeLinecap="round"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        {selectedDrawingId === wall.id && mode === 'edit' && tool === 'select' && (
                           <>
                             <circle
                               cx={wall.x1}
@@ -1234,116 +1405,116 @@ export function SceneDetailPage() {
                             />
                           </>
                         )}
-                    </g>
-                  ))}
-                  {drawStart && drawPreview && tool === 'wall' && (
-                    <line
-                      x1={drawStart.x}
-                      y1={drawStart.y}
-                      x2={drawPreview.x}
-                      y2={drawPreview.y}
-                      stroke="#12918f"
-                      strokeWidth={1.8}
-                      strokeDasharray="4 4"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  )}
-                  {drawStart && drawPreview && tool === 'room' && (
-                    <rect
-                      x={Math.min(drawStart.x, drawPreview.x)}
-                      y={Math.min(drawStart.y, drawPreview.y)}
-                      width={Math.abs(drawPreview.x - drawStart.x)}
-                      height={Math.abs(drawPreview.y - drawStart.y)}
-                      fill="rgba(18,145,143,0.06)"
-                      stroke="#12918f"
-                      strokeWidth={1.8}
-                      strokeDasharray="4 4"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  )}
-                </svg>
+                      </g>
+                    ))}
+                    {drawStart && drawPreview && tool === 'wall' && (
+                      <line
+                        x1={drawStart.x}
+                        y1={drawStart.y}
+                        x2={drawPreview.x}
+                        y2={drawPreview.y}
+                        stroke="#12918f"
+                        strokeWidth={1.8}
+                        strokeDasharray="4 4"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    {drawStart && drawPreview && tool === 'room' && (
+                      <rect
+                        x={Math.min(drawStart.x, drawPreview.x)}
+                        y={Math.min(drawStart.y, drawPreview.y)}
+                        width={Math.abs(drawPreview.x - drawStart.x)}
+                        height={Math.abs(drawPreview.y - drawStart.y)}
+                        fill="rgba(18,145,143,0.06)"
+                        stroke="#12918f"
+                        strokeWidth={1.8}
+                        strokeDasharray="4 4"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                  </svg>
 
-                {layout.map((item) => {
-                  const meta = metaFor(item.devicePk);
-                  const Icon = deviceIcon(meta.deviceName, meta.productName);
-                  const status = statusMeta[meta.status];
-                  const label = item.label || meta.deviceName;
-                  const alarms = alarmMap.get(item.devicePk) ?? [];
-                  const worst = alarms[0];
-                  const telemetry = telemetryMap.get(item.devicePk);
-                  return (
-                    <button
-                      key={item.devicePk}
-                      className={clsx(
-                        'absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1',
-                        mode === 'edit' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
-                      )}
-                      style={{
-                        left: `${item.x}%`,
-                        top: `${item.y}%`,
-                        pointerEvents: mode === 'edit' && tool !== 'select' ? 'none' : 'auto',
-                      }}
-                      onPointerDown={(event) => startMarkerDrag(event, item.devicePk)}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedDrawingId(null);
-                        setSelectedPk(item.devicePk);
-                      }}
-                      title={`${meta.deviceName} · ${status.label}${
-                        worst ? ` · ${alarmMeta[worst.level].label}告警 ${alarms.length}` : ''
-                      }`}
-                    >
-                      <span
+                  {layout.map((item) => {
+                    const meta = metaFor(item.devicePk);
+                    const Icon = deviceIcon(meta.deviceName, meta.productName);
+                    const status = statusMeta[meta.status];
+                    const label = item.label || meta.deviceName;
+                    const alarms = alarmMap.get(item.devicePk) ?? [];
+                    const worst = alarms[0];
+                    const telemetry = telemetryMap.get(item.devicePk);
+                    return (
+                      <button
+                        key={item.devicePk}
                         className={clsx(
-                          'relative flex h-8 w-8 items-center justify-center rounded-full border-2 bg-white shadow-md transition-transform',
-                          status.ring,
-                          selectedPk === item.devicePk && 'scale-110 ring-2 ring-teal-200',
+                          'absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1',
+                          mode === 'edit' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
                         )}
+                        style={{
+                          left: `${item.x}%`,
+                          top: `${item.y}%`,
+                          pointerEvents: mode === 'edit' && tool !== 'select' ? 'none' : 'auto',
+                        }}
+                        onPointerDown={(event) => startMarkerDrag(event, item.devicePk)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedDrawingId(null);
+                          setSelectedPk(item.devicePk);
+                        }}
+                        title={`${meta.deviceName} · ${status.label}${
+                          worst ? ` · ${alarmMeta[worst.level].label}告警 ${alarms.length}` : ''
+                        }`}
                       >
-                        {worst && (
-                          <span className="pointer-events-none absolute -inset-1 rounded-full border-2 border-coral-500/70" />
-                        )}
-                        <Icon size={15} className="text-ink-900" />
-                        {alarms.length > 0 && (
-                          <span
-                            className={clsx(
-                              'absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-white px-1 text-[9px] font-semibold leading-none text-white shadow',
-                              alarmMeta[worst!.level].dot,
-                            )}
-                          >
-                            {alarms.length}
+                        <span
+                          className={clsx(
+                            'relative flex h-8 w-8 items-center justify-center rounded-full border-2 bg-white shadow-md transition-transform',
+                            status.ring,
+                            selectedPk === item.devicePk && 'scale-110 ring-2 ring-teal-200',
+                          )}
+                        >
+                          {worst && (
+                            <span className="scene-alarm-ring pointer-events-none absolute -inset-1 rounded-full border-2 border-coral-500/70" />
+                          )}
+                          <Icon size={15} className="text-ink-900" />
+                          {alarms.length > 0 && (
+                            <span
+                              className={clsx(
+                                'absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-white px-1 text-[9px] font-semibold leading-none text-white shadow',
+                                alarmMeta[worst!.level].dot,
+                              )}
+                            >
+                              {alarms.length}
+                            </span>
+                          )}
+                        </span>
+                        <span className="max-w-[120px] truncate rounded-[2px] bg-ink-950/70 px-1.5 py-0.5 text-[10px] text-white">
+                          {label}
+                        </span>
+                        {showTelemetry && telemetry && telemetry.values.length > 0 && (
+                          <span className="max-w-[160px] truncate rounded-[2px] border border-mist-200 bg-white/95 px-1.5 py-0.5 text-[9px] text-slate-600 shadow-sm">
+                            {telemetry.values
+                              .slice(0, 2)
+                              .map(
+                                (value) =>
+                                  `${value.name} ${formatTelemetryValue(value.value)}${
+                                    value.unit ? value.unit : ''
+                                  }`,
+                              )
+                              .join(' · ')}
                           </span>
                         )}
-                      </span>
-                      <span className="max-w-[120px] truncate rounded-[2px] bg-ink-950/70 px-1.5 py-0.5 text-[10px] text-white">
-                        {label}
-                      </span>
-                      {showTelemetry && telemetry && telemetry.values.length > 0 && (
-                        <span className="max-w-[160px] truncate rounded-[2px] border border-mist-200 bg-white/95 px-1.5 py-0.5 text-[9px] text-slate-600 shadow-sm">
-                          {telemetry.values
-                            .slice(0, 2)
-                            .map(
-                              (value) =>
-                                `${value.name} ${formatTelemetryValue(value.value)}${
-                                  value.unit ? value.unit : ''
-                                }`,
-                            )
-                            .join(' · ')}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-                {layout.length === 0 && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <p className="rounded-xs bg-white/85 px-4 py-3 text-center text-[12px] text-slate-400">
-                      {mode === 'edit'
-                        ? '从左侧拖入设备，或上传房间平面图作为底图'
-                        : '该场景还没有设备节点'}
-                    </p>
-                  </div>
-                )}
-              </div>
+                      </button>
+                    );
+                  })}
+                  {layout.length === 0 && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <p className="rounded-xs bg-white/85 px-4 py-3 text-center text-[12px] text-slate-400">
+                        {mode === 'edit'
+                          ? '从左侧拖入设备，或上传房间平面图作为底图'
+                          : '该场景还没有设备节点'}
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1362,13 +1533,19 @@ export function SceneDetailPage() {
                   </div>
                 </div>
                 {mode === 'edit' && (
-                  <button
-                    className="btn btn-ghost h-7 text-coral-600"
-                    onClick={removeDrawingItem}
-                  >
-                    <Trash2 size={13} />
-                    删除
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button className="btn btn-ghost h-7" onClick={copySelectedDrawing}>
+                      <Copy size={13} />
+                      复制
+                    </button>
+                    <button
+                      className="btn btn-ghost h-7 text-coral-600"
+                      onClick={removeDrawingItem}
+                    >
+                      <Trash2 size={13} />
+                      删除
+                    </button>
+                  </div>
                 )}
               </div>
               {selectedRoom && (
@@ -1396,7 +1573,8 @@ export function SceneDetailPage() {
                 </div>
               )}
               <div className="rounded-xs border border-dashed border-mist-200 px-3 py-3 text-[11px] leading-relaxed text-slate-400">
-                切换到「选择」工具后可点击房间/墙体进行编辑或删除；墙体与房间会随场景保存并出现在 PNG 导出中。
+                切换到「选择」工具后可点击房间/墙体进行编辑或删除；Ctrl / ⌘ + C、Ctrl / ⌘ + V
+                可复制粘贴房间或墙体。设备节点可用上方「整理布局」批量对齐与等距分布。
               </div>
             </div>
           ) : selectedPk && selectedMeta ? (
@@ -1426,7 +1604,9 @@ export function SceneDetailPage() {
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-400">位置</dt>
                   <dd className="data-num text-right text-ink-900">
-                    {selectedLayout ? `${selectedLayout.x.toFixed(1)}% , ${selectedLayout.y.toFixed(1)}%` : '—'}
+                    {selectedLayout
+                      ? `${selectedLayout.x.toFixed(1)}% , ${selectedLayout.y.toFixed(1)}%`
+                      : '—'}
                   </dd>
                 </div>
               </dl>
@@ -1508,17 +1688,11 @@ export function SceneDetailPage() {
               )}
 
               <div className="flex items-center gap-2 pt-1">
-                <Link
-                  to={`/devices/${selectedPk}`}
-                  className="btn btn-ghost h-8 flex-1"
-                >
+                <Link to={`/devices/${selectedPk}`} className="btn btn-ghost h-8 flex-1">
                   设备详情
                 </Link>
                 {mode === 'edit' && (
-                  <button
-                    className="btn btn-ghost h-8 text-coral-600"
-                    onClick={removeSelected}
-                  >
+                  <button className="btn btn-ghost h-8 text-coral-600" onClick={removeSelected}>
                     <Trash2 size={13} />
                     移出场景
                   </button>
@@ -1533,17 +1707,13 @@ export function SceneDetailPage() {
                 </span>
                 <div>
                   <div className="text-[13px] font-medium text-ink-900">场景信息</div>
-                  <div className="text-[11px] text-slate-400">
-                    {layout.length} 个设备节点
-                  </div>
+                  <div className="text-[11px] text-slate-400">{layout.length} 个设备节点</div>
                 </div>
               </div>
               <div className="space-y-2 text-[12px]">
                 <div className="flex justify-between">
                   <span className="text-slate-400">平面图</span>
-                  <span className="truncate text-ink-900">
-                    {background.fileName ?? '未上传'}
-                  </span>
+                  <span className="truncate text-ink-900">{background.fileName ?? '未上传'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">画布尺寸</span>
@@ -1580,9 +1750,7 @@ export function SceneDetailPage() {
                       max={999}
                       value={floorNo}
                       onChange={(event) => {
-                        setFloorNo(
-                          Math.min(999, Math.max(1, Number(event.target.value) || 1)),
-                        );
+                        setFloorNo(Math.min(999, Math.max(1, Number(event.target.value) || 1)));
                         setMetaDirty(true);
                       }}
                     />
@@ -1604,7 +1772,8 @@ export function SceneDetailPage() {
                 </div>
               )}
               <div className="rounded-xs border border-dashed border-mist-200 px-3 py-3 text-[11px] leading-relaxed text-slate-400">
-                提示：设备状态通过 SSE 实时更新；编辑模式下可拖动节点调整位置，保存后会持久化布局与平面图。
+                提示：设备状态通过 SSE
+                实时更新；编辑模式下可拖动节点调整位置，保存后会持久化布局与平面图。
               </div>
             </div>
           )}
@@ -1647,9 +1816,7 @@ export function SceneDetailPage() {
               maxLength={64}
               required
             />
-            <p className="mt-1 text-[11px] text-slate-400">
-              当前场景未分组时会一并归入该组。
-            </p>
+            <p className="mt-1 text-[11px] text-slate-400">当前场景未分组时会一并归入该组。</p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -1677,6 +1844,13 @@ export function SceneDetailPage() {
           </div>
         </form>
       </Modal>
+
+      <SceneShareModal
+        open={shareOpen}
+        sceneId={scenePk}
+        sceneName={name || scene.name}
+        onClose={() => setShareOpen(false)}
+      />
     </div>
   );
 }

@@ -1,7 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import type {
   DeviceStatus,
+  PublicSceneLive,
+  PublicScenePayload,
   SceneAlarmItem,
   SceneDetail,
+  SceneShareItem,
   SceneTelemetryItem,
   SceneDeviceItem,
   SceneDrawing,
@@ -10,12 +14,14 @@ import type {
   SceneLayoutDevice,
   SceneListItem,
 } from '@iotbase/types';
-import { nowDateTime } from '@iotbase/utils';
+import { formatDateTime, nowDateTime } from '@iotbase/utils';
 import { db } from '../clients.js';
 import {
   sqlDeleteScene,
   sqlDeleteSceneDevices,
+  sqlDeleteSceneShare,
   sqlInsertScene,
+  sqlInsertSceneShare,
   sqlInsertSceneDevice,
   sqlSelectDeviceIdsExisting,
   sqlSelectPropertyMeta,
@@ -24,6 +30,8 @@ import {
   sqlSelectSceneFloors,
   sqlSelectSceneReported,
   sqlSelectSceneDevices,
+  sqlSelectSceneShareByToken,
+  sqlSelectSceneShares,
   sqlSelectScenes,
   sqlUpdateScene,
   type SceneAlarmRow,
@@ -32,6 +40,7 @@ import {
   type ScenePropertyRow,
   type SceneReportedRow,
   type SceneRow,
+  type SceneShareRow,
 } from '../sql/scene.sql.js';
 import { badRequest, notFound } from '../utils/errors.js';
 
@@ -61,6 +70,17 @@ function toFloorItem(row: SceneFloorRow): SceneFloorItem {
   };
 }
 
+function toShareItem(row: SceneShareRow): SceneShareItem {
+  return {
+    id: row.id,
+    sceneId: row.scene_id,
+    token: row.token,
+    name: row.name,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+  };
+}
+
 function normalizeGroupName(value: string | null | undefined): string | null {
   const name = (value ?? '').trim();
   return name ? name.slice(0, 64) : null;
@@ -86,7 +106,6 @@ function toDeviceItem(row: SceneDeviceRow): SceneDeviceItem {
     icon: row.icon,
   };
 }
-
 
 /** 保留已有绘制数据时统一归一化后再序列化，顺带修复历史二次编码数据 */
 function drawingJson(raw: unknown): string | null {
@@ -125,11 +144,9 @@ class SceneService {
     const devicesFragment = sqlSelectSceneDevices(id);
     const devices = await db.rows<SceneDeviceRow>(devicesFragment.sql, devicesFragment.params);
     const floors = row.group_name
-      ? (
-          await db.rows<SceneFloorRow>(
-            ...toArgs(sqlSelectSceneFloors(row.group_name)),
-          )
-        ).map(toFloorItem)
+      ? (await db.rows<SceneFloorRow>(...toArgs(sqlSelectSceneFloors(row.group_name)))).map(
+          toFloorItem,
+        )
       : [
           {
             id: row.id,
@@ -170,8 +187,8 @@ class SceneService {
     if (!row) throw notFound('场景不存在');
     const fragment = sqlSelectSceneReported(id);
     const rows = await db.rows<SceneReportedRow>(fragment.sql, fragment.params);
-    const productIds = [...new Set(rows.map((item) => Number(item.product_id)))].filter(
-      (value) => Number.isFinite(value),
+    const productIds = [...new Set(rows.map((item) => Number(item.product_id)))].filter((value) =>
+      Number.isFinite(value),
     );
     const properties =
       productIds.length > 0
@@ -205,6 +222,90 @@ class SceneService {
         values,
       };
     });
+  }
+
+  async listShares(sceneId: number): Promise<SceneShareItem[]> {
+    await this.get(sceneId);
+    const rows = await db.rows<SceneShareRow>(...toArgs(sqlSelectSceneShares(sceneId)));
+    return rows.map(toShareItem);
+  }
+
+  async createShare(
+    sceneId: number,
+    input: { name?: string | null; expiresInHours?: number | null },
+    operatorId: number,
+  ): Promise<SceneShareItem> {
+    await this.get(sceneId);
+    const hours = Number(input.expiresInHours ?? 0);
+    const expiresAt =
+      Number.isFinite(hours) && hours > 0
+        ? formatDateTime(new Date(Date.now() + Math.min(24 * 365, hours) * 3600_000))
+        : null;
+    const token = randomBytes(24).toString('base64url');
+    const name = (input.name ?? '').trim().slice(0, 64) || null;
+    const at = nowDateTime();
+    const fragment = sqlInsertSceneShare({
+      sceneId,
+      token,
+      name,
+      expiresAt,
+      createdBy: operatorId,
+      at,
+    });
+    const result = await db.execute(fragment.sql, fragment.params);
+    const rows = await db.rows<SceneShareRow>(
+      'SELECT id, scene_id, token, name, expires_at, created_at FROM iot_scene_share WHERE id = ? LIMIT 1',
+      [result.insertId],
+    );
+    const row = rows[0];
+    if (!row) throw notFound('分享链接不存在');
+    return toShareItem(row);
+  }
+
+  async removeShare(sceneId: number, shareId: number): Promise<void> {
+    const fragment = sqlDeleteSceneShare(sceneId, shareId);
+    const result = await db.execute(fragment.sql, fragment.params);
+    if (result.affectedRows === 0) throw notFound('分享链接不存在');
+  }
+
+  private async getShareByToken(token: string): Promise<SceneShareRow> {
+    const row = await db.first<SceneShareRow>(...toArgs(sqlSelectSceneShareByToken(token)));
+    if (!row) throw notFound('分享链接不存在');
+    if (row.expires_at && row.expires_at < nowDateTime()) {
+      throw notFound('分享链接已过期');
+    }
+    return row;
+  }
+
+  async getPublicScene(token: string): Promise<PublicScenePayload> {
+    const share = await this.getShareByToken(token);
+    const scene = await this.get(share.scene_id);
+    return {
+      share: {
+        name: share.name,
+        expiresAt: share.expires_at,
+        createdAt: share.created_at,
+      },
+      scene,
+    };
+  }
+
+  async getPublicSceneLive(token: string): Promise<PublicSceneLive> {
+    const share = await this.getShareByToken(token);
+    const [alarms, telemetry, rows] = await Promise.all([
+      this.listActiveAlarms(share.scene_id),
+      this.listTelemetry(share.scene_id),
+      db.rows<SceneDeviceRow>(...toArgs(sqlSelectSceneDevices(share.scene_id))),
+    ]);
+    return {
+      alarms,
+      telemetry,
+      devices: rows.map((row) => ({
+        devicePk: row.device_pk,
+        status: row.status as DeviceStatus,
+        lastSeenAt: row.last_seen_at,
+      })),
+    };
   }
 
   async create(input: SceneInput, operatorId: number): Promise<SceneDetail> {
@@ -244,8 +345,7 @@ class SceneService {
         input.floorNo !== undefined ? normalizeFloorNo(input.floorNo, row.floor_no) : row.floor_no,
       backgroundData:
         input.backgroundData !== undefined ? input.backgroundData : row.background_data,
-      thumbnailData:
-        input.thumbnailData !== undefined ? input.thumbnailData : row.thumbnail_data,
+      thumbnailData: input.thumbnailData !== undefined ? input.thumbnailData : row.thumbnail_data,
       backgroundName:
         input.backgroundName !== undefined ? input.backgroundName : row.background_name,
       drawingData:

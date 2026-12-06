@@ -22,12 +22,14 @@ import { SceneDetailPage } from './pages/scenes/SceneDetailPage';
 import { TelemetryPage } from './pages/telemetry/TelemetryPage';
 import { ResourcesPage } from './pages/resources/ResourcesPage';
 import { OtaPage } from './pages/ota/OtaPage';
+import { PublicScenePage } from './pages/share/PublicScenePage';
 
 export default function App() {
   return (
     <AuthProvider>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/share/scene/:token" element={<PublicScenePage />} />
         <Route
           element={
             <ProtectedRoute>

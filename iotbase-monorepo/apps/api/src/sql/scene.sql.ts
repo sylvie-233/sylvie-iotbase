@@ -239,3 +239,57 @@ export const sqlSelectDeviceIdsExisting = (ids: number[]): SqlFragment => {
     params: [...ids],
   };
 };
+
+export interface SceneShareRow {
+  id: number;
+  scene_id: number;
+  token: string;
+  name: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export function sqlSelectSceneShares(sceneId: number): SqlFragment {
+  return {
+    sql: `SELECT id, scene_id, token, name, expires_at, created_at
+          FROM iot_scene_share WHERE scene_id = ? ORDER BY created_at DESC`,
+    params: [sceneId],
+  };
+}
+
+export function sqlInsertSceneShare(input: {
+  sceneId: number;
+  token: string;
+  name: string | null;
+  expiresAt: string | null;
+  createdBy: number | null;
+  at: string;
+}): SqlFragment {
+  return {
+    sql: `INSERT INTO iot_scene_share (scene_id, token, name, expires_at, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+    params: [input.sceneId, input.token, input.name, input.expiresAt, input.createdBy, input.at],
+  };
+}
+
+export function sqlDeleteSceneShare(sceneId: number, shareId: number): SqlFragment {
+  return {
+    sql: 'DELETE FROM iot_scene_share WHERE id = ? AND scene_id = ?',
+    params: [shareId, sceneId],
+  };
+}
+
+export function sqlSelectSceneShareByToken(token: string): SqlFragment {
+  return {
+    sql: `SELECT id, scene_id, token, name, expires_at, created_at
+          FROM iot_scene_share WHERE token = ? LIMIT 1`,
+    params: [token],
+  };
+}
+
+export function sqlDeleteExpiredSceneShares(at: string): SqlFragment {
+  return {
+    sql: 'DELETE FROM iot_scene_share WHERE expires_at IS NOT NULL AND expires_at < ?',
+    params: [at],
+  };
+}

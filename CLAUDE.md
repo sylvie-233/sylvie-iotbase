@@ -51,6 +51,7 @@
 | `packages/tsdb` | TDengine REST 客户端（建库建表、写入、查询） |
 | `packages/observability` | OpenTelemetry 初始化 / `withSpan`、Prometheus 指标注册与记录函数 |
 | `packages/queue` | BullMQ 队列 / Worker 封装（Redis 连接、前缀、默认重试） |
+| `packages/rule-engine` | 规则条件评估、作用域、模板渲染、DAG 构建 / 校验 / 执行器（纯逻辑，无 DB） |
 | `packages/logger` | pino 日志，模块子日志 |
 | `packages/utils` | ID / 密钥生成、分页、时间、脱敏等纯函数 |
 
@@ -158,7 +159,10 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 规则引擎订阅内部事件：属性上报用「最新值状态（内存 + 影子兜底）」评估阈值规则（未命中则清除同规则同设备的未清除告警并重置持续时间）、事件上报按事件标识/级别过滤后以事件参数评估条件、设备离线触发离线规则、设备上线自动清除离线告警。`for_seconds` 使用缓存键 `rule:sustain:{ruleId}:{devicePk}`，每个连续命中周期只执行一次动作。
 - 动作执行器 `executeActions`：alarm（复用 `raise`）、notify（`notifyChannelService.sendCustom`）、http（模板渲染 + 5s 超时）、mqtt（`publishDownlink`）、kafka / rabbitmq（`mq-bridge.service` 惰性连接，Kafka Topic+Key、RabbitMQ 队列或 Topic 交换器，支持重试；未配置 `KAFKA_BROKERS` / `RABBITMQ_URL` 时失败并记录）、command（`commandService.sendService` / `setPropertyDesired`）、transform（`renderTransform` 模板映射写入本次执行的 `vars`，后续动作可用 `{{vars.key}}`；声明式，不执行任意代码）；每个动作可带 `when` 条件（动作级分支），不满足时跳过并在执行记录标记 `skipped`；单个动作失败不影响其他动作，结果写入 `iot_rule_execution`（按规则+设备 5 秒节流）并累加 `hit_count`。
 - 规则调试 `POST /api/alarm-rules/{id}/test` 只评估条件与动作预览，无副作用；执行记录 `GET /api/alarm-rules/{id}/executions` 分页返回；规则详情 `GET /api/alarm-rules/{id}`。
-- 可视化编排：`graph` JSON 保存节点 id/type/position、连线与 `dag` 标记。`dag=true` 时由 `rule-engine.ts` 的 `buildRuleDag` 校验并按连线执行：条件节点 `sourceHandle=true/false` 走满足/不满足出口，多出边并行、多入边单次执行（汇聚），环/未知节点保存时拒绝；条件未命中走 false 出口且仅在状态边沿执行一次。历史 `graph` 无 `dag` 标记时仍按 conditions/actions 线性执行。控制台 `/alarms/designer` 使用 `@xyflow/react` 画布，条件节点带双出口，支持拖拽连线、重置连线、节点配置、调试路径展示，需 `alarm:manage`。
+- 可视化编排：`graph` JSON 保存节点 id/type/position、`joinMode`、条件组索引、连线、`dagConcurrency` 与 `dagFailurePolicy`。`dag=true` 时由 `@iotbase/rule-engine` 的 `buildRuleDag` 校验，`executeRuleDag` 按连线执行：条件 / 条件组节点 `sourceHandle=true/false` 走满足/不满足出口；节点 `joinMode=first` 首个被选中的入边到达即执行，`joinMode=all` 等待所有入边结算后执行一次；全部入边未选中则节点 skipped 并向下游传播；动作并发受 `dagConcurrency` 限制，失败策略 `abort` 会中止后续动作。环/未知节点保存时拒绝；历史 `graph` 无 `dag` 标记时仍按 conditions/actions 线性执行。
+- 条件组节点 ID 为 `group-{n}`，携带 `conditionIndices` 与 `groupLogic`；动作支持 `delaySeconds`（≤300s，Worker 内等待）与每日 `windowStart/windowEnd`（北京时间 HH:mm，支持跨午夜，窗口外记 skipped）。执行记录 `detail.dag` 保存节点状态、`startedAt` 与 `durationMs`，控制台执行记录弹窗回放节点路径与耗时。
+- 规则模板在 `config/rule-templates.ts`，`GET /api/alarm-rules/templates` 返回高温 / 低电量 / 离线模板；控制台新建规则弹窗可一键填充。
+- 控制台 `/alarms/designer` 使用 `@xyflow/react` 画布，条件节点带双出口，支持拖拽连线、重置连线、节点配置、严格汇聚、条件组、动作执行时机、DAG 并发/失败策略与调试路径展示，需 `alarm:manage`。
 - 版本与指标：`iot_rule_version` 在每次创建/更新后保存规则快照（`INSERT ... SELECT MAX(version)+1`，唯一键冲突重试）；`GET /{id}/versions`、`POST /{id}/rollback`（以快照更新并生成新版本）；`GET /{id}/stats` 返回命中次数、近 7 天执行趋势与最近 500 条执行记录的动作成功/失败统计。
 - 收敛：同一规则 + 同一设备存在 `active/acknowledged` 告警时只累加 `event_count` 与 `last_at`，不重复建单；告警级别 `critical/major/minor/info`。
 - 静默窗口：告警清除后 `silence_minutes` 分钟内再次触发时重新打开同一条记录（status=active、次数 +1、清空确认/清除信息），不新建记录、不重复推送；0 表示关闭。
@@ -215,6 +219,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - `packages/observability`：`initTracing()` 手工初始化 OTel SDK（OTLP HTTP，默认关闭，`OTEL_ENABLED=true` 生效），`withSpan()` 包裹 HTTP / MQTT / 规则动作 / 队列任务；`prom-client` 注册 HTTP、MQTT、限流、规则、队列与错误指标。`GET /api/metrics` 公开（设置 `METRICS_TOKEN` 后需 Bearer），`/api/observability/alerts` 接收 Grafana 告警并转发通知渠道（`OBSERVABILITY_ALERT_TOKEN` 可选）。
 - HTTP 观测中间件在 `middleware/observability.ts`（提取 `traceparent`、写 `x-trace-id`、按 `c.req.routePath` 记录低基数指标）；错误处理器补充 `iotbase_errors_total`。
 - `packages/queue`：BullMQ 封装；`queues/rule.queue.ts` 负责规则动作队列（`RULE_QUEUE_*`），Worker 在 API 进程内启动（`RULE_WORKER_ENABLED`），队列不可用时 `enqueueRuleAction` 返回 `unavailable` 并由 `alarm.service.dispatchActions` 回退同步执行；队列满直接丢弃并记录执行。
+- `packages/rule-engine`：纯逻辑包（无 DB / 无日志），API 通过 `buildRuleDag` + `executeRuleDag` 执行 DAG，动作副作用由回调注入；新增节点类型或执行语义时优先在包内实现并补测试。
 - 规则评估仍在事件循环内；命中后 `dispatchActions` 先做 `rate.rule_actions_per_minute` 限频，再入队。`executeQueued` 重新加载规则与设备后执行 `executeActions`，执行记录 / 命中计数在 Worker 中写入。
 - 限流配置来自 `config/settings.ts` 的 `rate.*` 分组，`rate-limit.service` 进程内缓存 30 秒。MQTT 在 `processMessage` 解析前检查设备 / 产品 TPS；网络动作（http / mqtt / kafka / rabbitmq）在 `executeAction` 中使用 Redis 熔断状态，`ActionCircuitOpenError` 记为 skipped 并计入 `circuit_open` 指标。
 - 观测栈：`docker compose -f scripts/docker-compose.yml --profile obs up -d`；Grafana <http://localhost:3003>（admin/admin），Prometheus 抓取 `host.docker.internal:3000/api/metrics`，Tempo 接收 OTLP 4318。

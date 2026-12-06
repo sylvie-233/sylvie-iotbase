@@ -52,6 +52,7 @@
 | `packages/observability` | OpenTelemetry 初始化 / `withSpan`、Prometheus 指标注册与记录函数 |
 | `packages/queue` | BullMQ 队列 / Worker 封装（Redis 连接、前缀、默认重试） |
 | `packages/rule-engine` | 规则条件评估、作用域、模板渲染、DAG 构建 / 校验 / 执行器（纯逻辑，无 DB） |
+| `packages/ai` | OpenAI 兼容模型调用、知识库 BM25 检索、远程 MCP 客户端 |
 | `packages/logger` | pino 日志，模块子日志 |
 | `packages/utils` | ID / 密钥生成、分页、时间、脱敏等纯函数 |
 
@@ -225,6 +226,14 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 规则评估仍在事件循环内；命中后 `dispatchActions` 先做 `rate.rule_actions_per_minute` 限频，再入队。`executeQueued` 重新加载规则与设备后执行 `executeActions`，执行记录 / 命中计数在 Worker 中写入。
 - 限流配置来自 `config/settings.ts` 的 `rate.*` 分组，`rate-limit.service` 进程内缓存 30 秒。MQTT 在 `processMessage` 解析前检查设备 / 产品 TPS；网络动作（http / mqtt / kafka / rabbitmq）在 `executeAction` 中使用 Redis 熔断状态，`ActionCircuitOpenError` 记为 skipped 并计入 `circuit_open` 指标。
 - 观测栈：`docker compose -f scripts/docker-compose.yml --profile obs up -d`；Grafana <http://localhost:3003>（admin/admin），Prometheus 抓取 `host.docker.internal:3000/api/metrics`，Tempo 接收 OTLP 4318。
+
+## AI 能力
+
+- 表：`iot_ai_model`（密钥 AES-256-GCM 加密，`AI_SECRET_KEY`）、`iot_ai_agent`（模型 / 工具 / 知识库 / MCP 绑定）、`iot_ai_knowledge_base` / `iot_ai_document` / `iot_ai_chunk`、`iot_ai_conversation` / `iot_ai_message`、`iot_ai_approval`、`iot_ai_mcp_server`、`iot_ai_audit`；初始化见 `scripts/init/18-ai.sql`（19 补充 approval.message_id）。
+- `packages/ai`：`chatCompletion` 调用 OpenAI 兼容 `/chat/completions`（支持 tools），`chunkText` + `tokenize` + `searchChunks` 实现 Redis/MySQL 上的 BM25，`connectMcpServer` 支持远程 SSE / Streamable HTTP（不支持 stdio）。
+- API：`/api/ai/*` 提供模型、Agent、内置工具、知识库、MCP、对话、确认与审计；权限 `ai:view/chat/manage`。密钥读写经 `utils/secrets.ts`，列表只返回脱敏值。
+- 工具注册在 `services/ai-tool.service.ts`：只读工具直接执行，设备指令 / 属性设置 / 建规则标记 danger；MCP 工具一律 danger。Chat 在 `ai-chat.service.ts` 先检索知识库注入提示词，模型返回 tool_calls 后按风险决定直接执行或写入 `iot_ai_approval`，批准后执行并继续模型循环；每轮模型 / 工具 / 确认写入审计。
+- 控制台 `/ai?tab=chat|models|agents|knowledge|mcp|audit`；模型与 MCP 密钥不回显，编辑留空表示保留。`DEEPSEEK_API_KEY` 只用于首次引导创建默认模型，不写入代码或文档。
 
 ## 控制台交互约定
 

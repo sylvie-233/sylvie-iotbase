@@ -68,12 +68,18 @@
 
 ## P2 · AI 能力
 
-- [ ] 模型配置：多供应商 / 多模型、密钥与参数管理
-- [ ] 对话操控：自然语言查询设备、下发指令、创建规则（Function Calling / 工具调用）
-- [ ] Agent 与 SKILL：可配置工具集、权限边界、会话记忆
-- [ ] 知识库：基于 Redis 的文档切分、检索与引用
-- [ ] MCP接入以及apikey管理
-- [ ] AI 操作审计与人工确认：高风险指令二次确认
+- [x] 模型配置：多供应商 / 多模型、密钥与参数管理
+  - `iot_ai_model` + `/api/ai/models`，AES-256-GCM 加密、脱敏返回、默认模型与 `DEEPSEEK_API_KEY` 引导。
+- [x] 对话操控：自然语言查询设备、下发指令、创建规则（Function Calling / 工具调用）
+  - `packages/ai` + 内置工具注册表；只读工具自动执行，命令 / 属性 / 建规则需确认。
+- [x] Agent 与 SKILL：可配置工具集、权限边界、会话记忆
+  - `iot_ai_agent` 绑定模型 / 工具 / 知识库 / MCP；对话与消息持久化，最近 30 条作为上下文。
+- [x] 知识库：基于 Redis 的文档切分、检索与引用
+  - 文档切块存 MySQL，Redis 缓存 BM25 索引；回答注入 Top K 引用。
+- [x] MCP接入以及apikey管理
+  - `iot_ai_mcp_server` 支持远程 SSE / HTTP，密钥与 Headers 加密；工具默认需确认。
+- [x] AI 操作审计与人工确认：高风险指令二次确认
+  - `iot_ai_approval` + `iot_ai_audit`；批准后执行并继续生成回复，记录模型 / 工具 / 确认耗时与错误。
 
 ## P2 · 系统配置与运营
 

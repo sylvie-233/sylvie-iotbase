@@ -169,13 +169,14 @@ export function DevicesPage() {
   const canDelete = usePermission()('device:delete');
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const [productId, setProductId] = useState('');
-  // 分组 / 状态直接由 URL 驱动，支持分享深链与列表内跳转（点击分组徽标）
+  // 全部筛选与页码由 URL 驱动，支持分享深链、刷新与浏览器前进后退
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const keyword = searchParams.get('keyword') ?? '';
+  const productId = searchParams.get('productId') ?? '';
   const status = searchParams.get('status') ?? '';
   const groupId = searchParams.get('groupId') ?? '';
+  const [searchInput, setSearchInput] = useState(keyword);
+  useEffect(() => setSearchInput(keyword), [keyword]);
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (keyword) query.set('keyword', keyword);
@@ -224,19 +225,21 @@ export function DevicesPage() {
     setSelected(new Set());
   }
 
-  function updateFilter(key: 'groupId' | 'status', value: string): void {
+  function updateFilter(patch: Record<string, string | null>): void {
     const next = new URLSearchParams(searchParams);
-    if (value) next.set(key, value);
-    else next.delete(key);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    // 修改筛选条件时回到第一页；翻页时保留 page
+    if (!('page' in patch)) next.delete('page');
     setSearchParams(next, { replace: true });
-    setPage(1);
     clearSelection();
   }
 
-  // URL 变化（深链或列表内跳转）时回到第一页并清空跨页选择
+  // URL 变化（深链、筛选或翻页）时清空跨页选择
   const searchKey = searchParams.toString();
   useEffect(() => {
-    setPage(1);
     setSelected(new Set());
   }, [searchKey]);
 
@@ -255,9 +258,7 @@ export function DevicesPage() {
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
-    setPage(1);
-    setKeyword(searchInput.trim());
-    clearSelection();
+    updateFilter({ keyword: searchInput.trim() || null });
   }
 
   async function handleToggleStatus() {
@@ -417,11 +418,7 @@ export function DevicesPage() {
           <select
             className="input h-8 w-[180px]"
             value={productId}
-            onChange={(event) => {
-              setProductId(event.target.value);
-              setPage(1);
-              clearSelection();
-            }}
+            onChange={(event) => updateFilter({ productId: event.target.value || null })}
             aria-label="筛选所属产品"
           >
             <option value="">全部产品</option>
@@ -434,7 +431,7 @@ export function DevicesPage() {
           <select
             className="input h-8 w-[160px]"
             value={groupId}
-            onChange={(event) => updateFilter('groupId', event.target.value)}
+            onChange={(event) => updateFilter({ groupId: event.target.value || null })}
             aria-label="筛选设备分组"
           >
             <option value="">全部分组</option>
@@ -448,7 +445,7 @@ export function DevicesPage() {
           <select
             className="input h-8 w-[120px]"
             value={status}
-            onChange={(event) => updateFilter('status', event.target.value)}
+            onChange={(event) => updateFilter({ status: event.target.value || null })}
             aria-label="筛选设备状态"
           >
             <option value="">全部状态</option>
@@ -664,10 +661,7 @@ export function DevicesPage() {
           page={page}
           pageSize={PAGE_SIZE}
           total={data?.total ?? 0}
-          onChange={(next) => {
-            setPage(next);
-            clearSelection();
-          }}
+          onChange={(next) => updateFilter({ page: next > 1 ? String(next) : null })}
         />
       </div>
 

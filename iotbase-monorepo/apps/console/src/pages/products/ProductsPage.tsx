@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { Boxes, Plus, Search } from 'lucide-react';
 import type { Paginated, ProductDetail } from '@iotbase/types';
@@ -24,10 +24,12 @@ export function ProductsPage() {
   const canUpdate = usePermission()('product:update');
   const canDelete = usePermission()('product:delete');
 
-  const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const [status, setStatus] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const keyword = searchParams.get('keyword') ?? '';
+  const status = searchParams.get('status') ?? '';
+  const [searchInput, setSearchInput] = useState(keyword);
+  useEffect(() => setSearchInput(keyword), [keyword]);
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (keyword) query.set('keyword', keyword);
@@ -43,10 +45,19 @@ export function ProductsPage() {
   const [deleteTarget, setDeleteTarget] = useState<ProductDetail | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  function updateFilter(patch: Record<string, string | null>): void {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    if (!('page' in patch)) next.delete('page');
+    setSearchParams(next, { replace: true });
+  }
+
   function submitSearch(event: FormEvent) {
     event.preventDefault();
-    setPage(1);
-    setKeyword(searchInput.trim());
+    updateFilter({ keyword: searchInput.trim() || null });
   }
 
   async function handleDelete() {
@@ -110,10 +121,7 @@ export function ProductsPage() {
           <select
             className="input h-8 w-[120px]"
             value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) => updateFilter({ status: event.target.value || null })}
             aria-label="筛选产品状态"
           >
             <option value="">全部状态</option>
@@ -240,7 +248,12 @@ export function ProductsPage() {
           </table>
         </div>
 
-        <Pagination page={page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onChange={setPage} />
+        <Pagination
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={data?.total ?? 0}
+          onChange={(next) => updateFilter({ page: next > 1 ? String(next) : null })}
+        />
       </div>
 
       <ProductFormModal

@@ -15,15 +15,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import {
-  ArrowLeft,
-  CirclePlus,
-  Play,
-  RotateCcw,
-  Save,
-  Trash2,
-  Workflow,
-} from 'lucide-react';
+import { ArrowLeft, CirclePlus, Play, RotateCcw, Save, Trash2, Workflow } from 'lucide-react';
 import type {
   AlarmLevel,
   AlarmRuleItem,
@@ -58,6 +50,10 @@ interface TriggerState {
   scopeTags: string;
   scopeGroupId: string;
   forSeconds: string;
+  /** DAG 动作并发上限，0 表示不限 */
+  dagConcurrency: string;
+  /** DAG 动作失败策略 */
+  dagFailurePolicy: 'continue' | 'abort';
 }
 
 interface DesignerPositions {
@@ -98,13 +94,25 @@ function ConditionNode({ data }: NodeProps) {
         id="true"
         type="source"
         position={Position.Right}
-        style={{ top: '38%', width: 10, height: 10, background: '#12918f', border: '2px solid #fff' }}
+        style={{
+          top: '38%',
+          width: 10,
+          height: 10,
+          background: '#12918f',
+          border: '2px solid #fff',
+        }}
       />
       <Handle
         id="false"
         type="source"
         position={Position.Right}
-        style={{ top: '72%', width: 10, height: 10, background: '#e07a5f', border: '2px solid #fff' }}
+        style={{
+          top: '72%',
+          width: 10,
+          height: 10,
+          background: '#e07a5f',
+          border: '2px solid #fff',
+        }}
       />
       <span className="pointer-events-none absolute right-2 top-[24%] rounded-sm bg-teal-50 px-1 text-[9px] text-teal-700">
         满足
@@ -116,7 +124,7 @@ function ConditionNode({ data }: NodeProps) {
   );
 }
 
-const nodeTypes = { condition: ConditionNode };
+const nodeTypes = { condition: ConditionNode, 'condition-group': ConditionNode };
 
 /** 默认连线：AND 串行、OR 触发节点并行分发条件；条件出口固定为 true */
 function defaultRuleDagEdges(
@@ -150,6 +158,30 @@ function defaultRuleDagEdges(
       push(previous, actionId, previous.startsWith('condition-') ? 'true' : null);
       previous = actionId;
     }
+  }
+  return result;
+}
+
+/** 条件组模式：触发源 → 条件组 → 首个动作，动作之间串行 */
+function defaultConditionGroupEdges(actionCount: number): RuleGraphEdge[] {
+  const result: RuleGraphEdge[] = [
+    { id: 'edge-trigger-group-0-out', source: 'trigger', target: 'group-0', sourceHandle: null },
+  ];
+  if (actionCount > 0) {
+    result.push({
+      id: 'edge-group-0-action-0-true',
+      source: 'group-0',
+      target: 'action-0',
+      sourceHandle: 'true',
+    });
+  }
+  for (let index = 0; index < actionCount - 1; index += 1) {
+    result.push({
+      id: `edge-action-${index}-action-${index + 1}-out`,
+      source: `action-${index}`,
+      target: `action-${index + 1}`,
+      sourceHandle: null,
+    });
   }
   return result;
 }
@@ -201,6 +233,8 @@ function defaultTrigger(products: ProductDetail[]): TriggerState {
     scopeTags: '',
     scopeGroupId: '',
     forSeconds: '0',
+    dagConcurrency: '0',
+    dagFailurePolicy: 'continue',
   };
 }
 
@@ -213,11 +247,13 @@ export function RuleDesignerPage() {
     '/alarm-rules?page=1&pageSize=200',
     fetcher,
   );
-  const { data: rule, isLoading: ruleLoading, mutate: mutateRule } = useSWR<AlarmRuleItem>(
-    ruleId ? `/alarm-rules/${ruleId}` : null,
-    fetcher,
-    { revalidateOnFocus: false },
-  );
+  const {
+    data: rule,
+    isLoading: ruleLoading,
+    mutate: mutateRule,
+  } = useSWR<AlarmRuleItem>(ruleId ? `/alarm-rules/${ruleId}` : null, fetcher, {
+    revalidateOnFocus: false,
+  });
   const { data: productsData } = useSWR<Paginated<ProductDetail>>(
     '/products?page=1&pageSize=200',
     fetcher,
@@ -232,6 +268,8 @@ export function RuleDesignerPage() {
   ]);
   const [actions, setActions] = useState<RuleAction[]>([{ type: 'alarm' }]);
   const [positions, setPositions] = useState<DesignerPositions>({});
+  const [nodeJoinModes, setNodeJoinModes] = useState<Record<string, 'first' | 'all'>>({});
+  const [useConditionGroup, setUseConditionGroup] = useState(false);
   const [customEdges, setCustomEdges] = useState<RuleGraphEdge[] | null>(null);
   const [selectedId, setSelectedId] = useState('trigger');
   const [saving, setSaving] = useState(false);
@@ -278,7 +316,18 @@ export function RuleDesignerPage() {
       scopeTags: rule.scopeTags.join(', '),
       scopeGroupId: rule.scopeGroupId ? String(rule.scopeGroupId) : '',
       forSeconds: String(rule.forSeconds),
+      dagConcurrency: String(rule.graph?.dagConcurrency ?? 0),
+      dagFailurePolicy: rule.graph?.dagFailurePolicy === 'abort' ? 'abort' : 'continue',
     });
+    setNodeJoinModes(
+      Object.fromEntries(
+        (rule.graph?.nodes ?? []).map((node) => [
+          node.id,
+          node.joinMode === 'all' ? 'all' : 'first',
+        ]),
+      ),
+    );
+    setUseConditionGroup((rule.graph?.nodes ?? []).some((node) => node.type === 'condition-group'));
     setConditions(
       rule.conditions.length > 0
         ? rule.conditions
@@ -315,6 +364,9 @@ export function RuleDesignerPage() {
 
   const selected = useMemo(() => {
     if (selectedId === 'trigger') return { kind: 'trigger' as const };
+    if (selectedId.startsWith('group-')) {
+      return { kind: 'condition-group' as const, index: 0 };
+    }
     const [kind, index] = selectedId.split('-');
     return {
       kind: kind as 'condition' | 'action',
@@ -322,8 +374,7 @@ export function RuleDesignerPage() {
     };
   }, [selectedId]);
 
-  const selectedAction =
-    selected.kind === 'action' ? actions[selected.index] : undefined;
+  const selectedAction = selected.kind === 'action' ? actions[selected.index] : undefined;
 
   // 动作参数草稿：仅在切换选中动作或动作类型时同步，避免输入时被重置
   useEffect(() => {
@@ -369,29 +420,61 @@ export function RuleDesignerPage() {
       },
     });
 
-    conditions.forEach((condition, index) => {
-      const id = `condition-${index}`;
+    if (useConditionGroup && conditions.length > 0) {
+      const id = 'group-0';
       list.push({
         id,
-        type: 'condition',
-        position: positions[id] ?? defaultPosition('condition', index),
+        type: 'condition-group',
+        position: positions[id] ?? defaultPosition('condition', 0),
         data: {
           label: (
             <div className="w-[190px] text-left">
-              <div className="text-[10px] uppercase tracking-wide text-slate-400">
-                条件 {index + 1}
-              </div>
+              <div className="text-[10px] uppercase tracking-wide text-slate-400">条件组</div>
               <div className="mt-0.5 text-[12px] font-medium text-ink-900">
-                {condition.identifier || '未选择标识符'}
+                {conditions.length} 个条件 · {trigger.conditionLogic}
               </div>
-              <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                {condition.operator} {String(condition.value)}
+              <div className="mt-0.5 font-mono text-[10.5px] text-slate-500">
+                {conditions
+                  .slice(0, 3)
+                  .map((item) => item.identifier || '?')
+                  .join(trigger.conditionLogic === 'OR' ? ' 或 ' : ' 且 ')}
+                {conditions.length > 3 ? ' …' : ''}
               </div>
+              {nodeJoinModes[id] === 'all' && (
+                <div className="mt-0.5 text-[10px] text-amber-600">等待全部父分支</div>
+              )}
             </div>
           ),
         },
       });
-    });
+    } else {
+      conditions.forEach((condition, index) => {
+        const id = `condition-${index}`;
+        list.push({
+          id,
+          type: 'condition',
+          position: positions[id] ?? defaultPosition('condition', index),
+          data: {
+            label: (
+              <div className="w-[190px] text-left">
+                <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                  条件 {index + 1}
+                </div>
+                <div className="mt-0.5 text-[12px] font-medium text-ink-900">
+                  {condition.identifier || '未选择标识符'}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                  {condition.operator} {String(condition.value)}
+                </div>
+                {nodeJoinModes[id] === 'all' && (
+                  <div className="mt-0.5 text-[10px] text-amber-600">等待全部父分支</div>
+                )}
+              </div>
+            ),
+          },
+        });
+      });
+    }
 
     actions.forEach((action, index) => {
       const id = `action-${index}`;
@@ -409,28 +492,31 @@ export function RuleDesignerPage() {
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">
                 {action.type === 'http'
-                  ? action.url ?? ''
+                  ? (action.url ?? '')
                   : action.type === 'mqtt'
-                    ? action.topic ?? ''
+                    ? (action.topic ?? '')
                     : action.type === 'kafka'
-                      ? action.topic ?? ''
+                      ? (action.topic ?? '')
                       : action.type === 'rabbitmq'
                         ? action.queue || action.exchange || ''
                         : action.type === 'command'
-                      ? action.kind === 'service'
-                        ? `服务 ${action.identifier ?? ''}`
-                        : '属性设置'
-                      : action.type === 'notify'
-                        ? action.title ?? '发送通知'
-                        : action.type === 'transform'
-                          ? `变量 ${Object.keys(action.mapping ?? {}).join('、') || '—'}`
-                          : action.type === 'alarm'
-                            ? action.level ?? trigger.level
-                            : ''}
+                          ? action.kind === 'service'
+                            ? `服务 ${action.identifier ?? ''}`
+                            : '属性设置'
+                          : action.type === 'notify'
+                            ? (action.title ?? '发送通知')
+                            : action.type === 'transform'
+                              ? `变量 ${Object.keys(action.mapping ?? {}).join('、') || '—'}`
+                              : action.type === 'alarm'
+                                ? (action.level ?? trigger.level)
+                                : ''}
                 {action.when && (
                   <div className="mt-0.5 font-mono text-[10px] text-slate-400">
                     仅当 {action.when.identifier} {action.when.operator} {String(action.when.value)}
                   </div>
+                )}
+                {nodeJoinModes[id] === 'all' && (
+                  <div className="mt-0.5 text-[10px] text-amber-600">等待全部父分支</div>
                 )}
               </div>
             </div>
@@ -447,13 +533,15 @@ export function RuleDesignerPage() {
     });
 
     return list;
-  }, [actions, conditions, positions, trigger]);
+  }, [actions, conditions, nodeJoinModes, positions, trigger]);
 
   const flowEdges = useMemo(
     () =>
       customEdges ??
-      defaultRuleDagEdges(conditions.length, actions.length, trigger.conditionLogic),
-    [customEdges, conditions.length, actions.length, trigger.conditionLogic],
+      (useConditionGroup && conditions.length > 0
+        ? defaultConditionGroupEdges(actions.length)
+        : defaultRuleDagEdges(conditions.length, actions.length, trigger.conditionLogic)),
+    [customEdges, conditions.length, actions.length, trigger.conditionLogic, useConditionGroup],
   );
 
   const edges = useMemo<Edge[]>(
@@ -478,7 +566,7 @@ export function RuleDesignerPage() {
       if (connection.source === connection.target) return;
       if (connection.target === 'trigger') return;
       const sourceHandle =
-        connection.source.startsWith('condition-')
+        connection.source.startsWith('condition-') || connection.source.startsWith('group-')
           ? connection.sourceHandle === 'false'
             ? 'false'
             : 'true'
@@ -503,7 +591,9 @@ export function RuleDesignerPage() {
 
   const handleEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      const removed = new Set(changes.filter((change) => change.type === 'remove').map((change) => change.id));
+      const removed = new Set(
+        changes.filter((change) => change.type === 'remove').map((change) => change.id),
+      );
       if (removed.size === 0) return;
       setCustomEdges((current) => (current ?? flowEdges).filter((edge) => !removed.has(edge.id)));
     },
@@ -535,15 +625,10 @@ export function RuleDesignerPage() {
 
   function addCondition(): void {
     const identifier =
-      trigger.ruleType === 'threshold'
-        ? (model?.properties[0]?.identifier ?? '')
-        : '';
-    setConditions((current) => [
-      ...current,
-      { identifier, operator: '>', value: 0 },
-    ]);
+      trigger.ruleType === 'threshold' ? (model?.properties[0]?.identifier ?? '') : '';
+    setConditions((current) => [...current, { identifier, operator: '>', value: 0 }]);
     setCustomEdges(null);
-    setSelectedId(`condition-${conditions.length}`);
+    setSelectedId(useConditionGroup ? 'group-0' : `condition-${conditions.length}`);
   }
 
   function addAction(): void {
@@ -619,17 +704,37 @@ export function RuleDesignerPage() {
     });
     const validConditions = conditions.filter((item) => item.identifier);
     const firstCondition = validConditions[0];
+    const groupMode = useConditionGroup && validConditions.length > 0;
     const graphNodes = [
-      { id: 'trigger', type: 'trigger' as const, position: positions.trigger ?? defaultPosition('trigger', 0) },
-      ...validConditions.map((_, index) => ({
-        id: `condition-${index}`,
-        type: 'condition' as const,
-        position: positions[`condition-${index}`] ?? defaultPosition('condition', index),
-      })),
+      {
+        id: 'trigger',
+        type: 'trigger' as const,
+        position: positions.trigger ?? defaultPosition('trigger', 0),
+      },
+      ...(groupMode
+        ? [
+            {
+              id: 'group-0',
+              type: 'condition-group' as const,
+              position: positions['group-0'] ?? defaultPosition('condition', 0),
+              joinMode: nodeJoinModes['group-0'] === 'all' ? ('all' as const) : ('first' as const),
+              conditionIndices: validConditions.map((_, index) => index),
+              groupLogic: trigger.conditionLogic,
+            },
+          ]
+        : validConditions.map((_, index) => ({
+            id: `condition-${index}`,
+            type: 'condition' as const,
+            position: positions[`condition-${index}`] ?? defaultPosition('condition', index),
+            joinMode:
+              nodeJoinModes[`condition-${index}`] === 'all' ? ('all' as const) : ('first' as const),
+          }))),
       ...actions.map((_, index) => ({
         id: `action-${index}`,
         type: 'action' as const,
         position: positions[`action-${index}`] ?? defaultPosition('action', index),
+        joinMode:
+          nodeJoinModes[`action-${index}`] === 'all' ? ('all' as const) : ('first' as const),
       })),
     ];
     const remapNodeId = (id: string): string | null => {
@@ -639,6 +744,11 @@ export function RuleDesignerPage() {
       return mapped === undefined ? null : `condition-${mapped}`;
     };
     const graphEdges = graphEdgesRaw
+      .filter(
+        (edge) =>
+          !groupMode ||
+          (!edge.source.startsWith('condition-') && !edge.target.startsWith('condition-')),
+      )
       .map((edge) => {
         const source = remapNodeId(edge.source);
         const target = remapNodeId(edge.target);
@@ -653,7 +763,7 @@ export function RuleDesignerPage() {
       .filter((edge): edge is NonNullable<typeof edge> => edge !== null);
     const nodeIds = [
       'trigger',
-      ...validConditions.map((_, index) => `condition-${index}`),
+      ...(groupMode ? ['group-0'] : validConditions.map((_, index) => `condition-${index}`)),
       ...actions.map((_, index) => `action-${index}`),
     ];
     if (graphHasCycle(graphEdges, nodeIds)) {
@@ -674,16 +784,13 @@ export function RuleDesignerPage() {
           : trigger.ruleType === 'threshold'
             ? (firstCondition?.identifier ?? null)
             : null,
-      operator:
-        trigger.ruleType === 'threshold' ? (firstCondition?.operator ?? null) : null,
+      operator: trigger.ruleType === 'threshold' ? (firstCondition?.operator ?? null) : null,
       threshold:
         trigger.ruleType === 'threshold' && typeof firstCondition?.value === 'number'
           ? firstCondition.value
           : null,
       eventLevelFilter:
-        trigger.ruleType === 'event' && trigger.eventLevelFilter
-          ? trigger.eventLevelFilter
-          : null,
+        trigger.ruleType === 'event' && trigger.eventLevelFilter ? trigger.eventLevelFilter : null,
       silenceMinutes: Number(trigger.silenceMinutes) || 0,
       conditions: validConditions,
       conditionLogic: trigger.conditionLogic,
@@ -694,7 +801,13 @@ export function RuleDesignerPage() {
         .filter(Boolean),
       scopeGroupId: trigger.scopeGroupId ? Number(trigger.scopeGroupId) : null,
       forSeconds: trigger.ruleType === 'threshold' ? Number(trigger.forSeconds) || 0 : 0,
-      graph: { nodes: graphNodes, edges: graphEdges, dag: true },
+      graph: {
+        nodes: graphNodes,
+        edges: graphEdges,
+        dag: true,
+        dagConcurrency: Math.min(32, Math.max(0, Number(trigger.dagConcurrency) || 0)),
+        dagFailurePolicy: trigger.dagFailurePolicy,
+      },
     };
 
     setSaving(true);
@@ -866,6 +979,18 @@ export function RuleDesignerPage() {
                 <option value="AND">AND</option>
                 <option value="OR">OR</option>
               </select>
+              <label className="flex items-center gap-1 text-[11px] text-slate-500">
+                <input
+                  type="checkbox"
+                  className="checkbox"
+                  checked={useConditionGroup}
+                  onChange={(event) => {
+                    setUseConditionGroup(event.target.checked);
+                    setCustomEdges(null);
+                  }}
+                />
+                条件组节点
+              </label>
             </div>
           </div>
           <div className="min-h-0 flex-1">
@@ -884,9 +1009,9 @@ export function RuleDesignerPage() {
                 isValidConnection={(connection) =>
                   Boolean(
                     connection.source &&
-                      connection.target &&
-                      connection.source !== connection.target &&
-                      connection.target !== 'trigger',
+                    connection.target &&
+                    connection.source !== connection.target &&
+                    connection.target !== 'trigger',
                   )
                 }
                 onNodeClick={(_, node) => setSelectedId(node.id)}
@@ -1046,9 +1171,7 @@ export function RuleDesignerPage() {
                     min={0}
                     max={86400}
                     value={trigger.forSeconds}
-                    onChange={(event) =>
-                      setTrigger({ ...trigger, forSeconds: event.target.value })
-                    }
+                    onChange={(event) => setTrigger({ ...trigger, forSeconds: event.target.value })}
                     disabled={trigger.ruleType !== 'threshold'}
                   />
                 </div>
@@ -1095,6 +1218,99 @@ export function RuleDesignerPage() {
                   placeholder="车间A, 重点设备（任一命中）"
                 />
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="label">动作并发上限（0=不限）</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={32}
+                    value={trigger.dagConcurrency}
+                    onChange={(event) =>
+                      setTrigger({ ...trigger, dagConcurrency: event.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="label">动作失败策略</label>
+                  <select
+                    className="input"
+                    value={trigger.dagFailurePolicy}
+                    onChange={(event) =>
+                      setTrigger({
+                        ...trigger,
+                        dagFailurePolicy: event.target.value === 'abort' ? 'abort' : 'continue',
+                      })
+                    }
+                  >
+                    <option value="continue">继续执行其他分支</option>
+                    <option value="abort">中止后续动作</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {selected.kind === 'condition-group' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[14px] font-semibold text-ink-900">条件组</h2>
+                <Badge tone="blue">{conditions.length} 个条件</Badge>
+              </div>
+              <div className="space-y-1 rounded-xs border border-mist-200 bg-mist-50/50 px-3 py-2">
+                {conditions.map((condition, index) => (
+                  <div key={index} className="font-mono text-[11px] text-slate-600">
+                    {index + 1}. {condition.identifier || '未选择标识符'} {condition.operator}{' '}
+                    {String(condition.value)}
+                  </div>
+                ))}
+              </div>
+              <div>
+                <label className="label">组内逻辑</label>
+                <select
+                  className="input"
+                  value={trigger.conditionLogic}
+                  onChange={(event) => {
+                    setTrigger({
+                      ...trigger,
+                      conditionLogic: event.target.value as 'AND' | 'OR',
+                    });
+                    setCustomEdges(null);
+                  }}
+                >
+                  <option value="AND">AND（全部满足）</option>
+                  <option value="OR">OR（任一满足）</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">汇聚方式</label>
+                <select
+                  className="input"
+                  value={nodeJoinModes['group-0'] ?? 'first'}
+                  onChange={(event) =>
+                    setNodeJoinModes((current) => ({
+                      ...current,
+                      'group-0': event.target.value === 'all' ? 'all' : 'first',
+                    }))
+                  }
+                >
+                  <option value="first">首个父分支到达即执行</option>
+                  <option value="all">等待所有父分支结束</option>
+                </select>
+              </div>
+              <button
+                className="btn btn-ghost h-8 w-full"
+                onClick={() => {
+                  setUseConditionGroup(false);
+                  setCustomEdges(null);
+                }}
+              >
+                展开为独立条件节点
+              </button>
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                条件组把多个条件合并为一个节点，减少画布节点数量；条件内容仍由左侧「条件」按钮添加与删除。
+              </p>
             </div>
           )}
 
@@ -1174,14 +1390,28 @@ export function RuleDesignerPage() {
                       const raw = event.target.value;
                       const numeric = Number(raw);
                       updateCondition(selected.index, {
-                        value:
-                          raw.trim() !== '' && Number.isFinite(numeric)
-                            ? numeric
-                            : raw,
+                        value: raw.trim() !== '' && Number.isFinite(numeric) ? numeric : raw,
                       });
                     }}
                   />
                 </div>
+              </div>
+              <div>
+                <label className="label">汇聚方式</label>
+                <select
+                  className="input"
+                  value={nodeJoinModes[`condition-${selected.index}`] ?? 'first'}
+                  onChange={(event) =>
+                    setNodeJoinModes((current) => ({
+                      ...current,
+                      [`condition-${selected.index}`]:
+                        event.target.value === 'all' ? 'all' : 'first',
+                    }))
+                  }
+                >
+                  <option value="first">首个父分支到达即执行</option>
+                  <option value="all">等待所有父分支结束</option>
+                </select>
               </div>
             </div>
           )}
@@ -1223,7 +1453,14 @@ export function RuleDesignerPage() {
                                   : type === 'transform'
                                     ? { type: 'transform', mapping: {} }
                                     : { type: 'command', kind: 'property-set', params: {} };
-                    updateAction(selected.index, next);
+                    // 切换动作类型时保留动作级条件与执行时机
+                    updateAction(selected.index, {
+                      ...next,
+                      when: selectedAction.when,
+                      delaySeconds: selectedAction.delaySeconds,
+                      windowStart: selectedAction.windowStart,
+                      windowEnd: selectedAction.windowEnd,
+                    } as RuleAction);
                   }}
                 >
                   <option value="alarm">创建告警</option>
@@ -1234,6 +1471,23 @@ export function RuleDesignerPage() {
                   <option value="rabbitmq">RabbitMQ 桥接</option>
                   <option value="command">设备指令</option>
                   <option value="transform">变量转换</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="label">汇聚方式</label>
+                <select
+                  className="input"
+                  value={nodeJoinModes[`action-${selected.index}`] ?? 'first'}
+                  onChange={(event) =>
+                    setNodeJoinModes((current) => ({
+                      ...current,
+                      [`action-${selected.index}`]: event.target.value === 'all' ? 'all' : 'first',
+                    }))
+                  }
+                >
+                  <option value="first">首个父分支到达即执行</option>
+                  <option value="all">等待所有父分支结束</option>
                 </select>
               </div>
 
@@ -1312,8 +1566,7 @@ export function RuleDesignerPage() {
                             ...selectedAction,
                             when: {
                               ...selectedAction.when!,
-                              value:
-                                raw.trim() !== '' && Number.isFinite(numeric) ? numeric : raw,
+                              value: raw.trim() !== '' && Number.isFinite(numeric) ? numeric : raw,
                             },
                           });
                         }}
@@ -1658,7 +1911,8 @@ export function RuleDesignerPage() {
                     />
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    填写队列时直接投递（持久化队列）；仅填交换器时按 topic 交换器发布。需要配置 RABBITMQ_URL。
+                    填写队列时直接投递（持久化队列）；仅填交换器时按 topic 交换器发布。需要配置
+                    RABBITMQ_URL。
                   </p>
                 </>
               )}
@@ -1750,12 +2004,64 @@ export function RuleDesignerPage() {
                   </div>
                 </>
               )}
+
+              <div className="rounded-xs border border-mist-200 bg-mist-50/50 px-3 py-2.5">
+                <div className="text-[12px] font-medium text-ink-900">执行时机</div>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="label">延迟（秒，0-300）</label>
+                    <input
+                      className="input h-8"
+                      type="number"
+                      min={0}
+                      max={300}
+                      value={selectedAction.delaySeconds ?? 0}
+                      onChange={(event) =>
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          delaySeconds: Math.min(300, Math.max(0, Number(event.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="label">每日生效开始</label>
+                    <input
+                      className="input h-8"
+                      type="time"
+                      value={selectedAction.windowStart ?? ''}
+                      onChange={(event) => {
+                        const next = { ...selectedAction } as Record<string, unknown>;
+                        if (event.target.value) next.windowStart = event.target.value;
+                        else delete next.windowStart;
+                        updateAction(selected.index, next as unknown as RuleAction);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="label">每日生效结束</label>
+                    <input
+                      className="input h-8"
+                      type="time"
+                      value={selectedAction.windowEnd ?? ''}
+                      onChange={(event) => {
+                        const next = { ...selectedAction } as Record<string, unknown>;
+                        if (event.target.value) next.windowEnd = event.target.value;
+                        else delete next.windowEnd;
+                        updateAction(selected.index, next as unknown as RuleAction);
+                      }}
+                    />
+                  </div>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                  延迟由规则 Worker
+                  等待；每日窗口按北京时间判断，开始晚于结束表示跨午夜；留空表示全天。
+                </p>
+              </div>
             </div>
           )}
 
-          {!selectedId && (
-            <p className="text-[12px] text-slate-400">点击画布中的节点开始配置。</p>
-          )}
+          {!selectedId && <p className="text-[12px] text-slate-400">点击画布中的节点开始配置。</p>}
         </aside>
       </div>
 
@@ -1781,9 +2087,7 @@ export function RuleDesignerPage() {
         }
       >
         <div className="space-y-3">
-          {!ruleId && (
-            <p className="text-[12px] text-coral-600">请先保存规则，再运行调试。</p>
-          )}
+          {!ruleId && <p className="text-[12px] text-coral-600">请先保存规则，再运行调试。</p>}
           <div>
             <label className="label">模拟上报参数（JSON）</label>
             <textarea

@@ -10,12 +10,15 @@ import type {
   DeviceItem,
   Paginated,
   ProductDetail,
+  RuleDagNodeResult,
   RuleExecutionItem,
   RuleStats,
+  RuleTemplateItem,
   RuleTestResult,
   RuleVersionItem,
   ThingModel,
 } from '@iotbase/types';
+import { clsx } from 'clsx';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
@@ -26,12 +29,13 @@ import { toast } from '@/components/ui/Toast';
 
 const PAGE_SIZE = 20;
 
-const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> = {
-  critical: { label: '紧急', tone: 'coral' },
-  major: { label: '重要', tone: 'amber' },
-  minor: { label: '一般', tone: 'blue' },
-  info: { label: '提示', tone: 'slate' },
-};
+const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> =
+  {
+    critical: { label: '紧急', tone: 'coral' },
+    major: { label: '重要', tone: 'amber' },
+    minor: { label: '一般', tone: 'blue' },
+    info: { label: '提示', tone: 'slate' },
+  };
 
 const typeMeta: Record<AlarmRuleType, { label: string; tone: 'teal' | 'blue' | 'amber' }> = {
   threshold: { label: '阈值', tone: 'teal' },
@@ -142,10 +146,30 @@ function RuleFormModal({
     open && needsModel ? `/products/${productId}/thing-model` : null,
     fetcher,
   );
-  const { data: groupsData } = useSWR<DeviceGroupItem[]>(
-    open ? '/device-groups' : null,
+  const { data: groupsData } = useSWR<DeviceGroupItem[]>(open ? '/device-groups' : null, fetcher);
+  const { data: templates } = useSWR<RuleTemplateItem[]>(
+    open && !rule ? '/alarm-rules/templates' : null,
     fetcher,
   );
+
+  function applyTemplate(key: string): void {
+    const template = (templates ?? []).find((item) => item.key === key);
+    if (!template) return;
+    setForm((current) => ({
+      ...current,
+      name: current.name || template.name,
+      ruleType: template.ruleType,
+      level: template.level,
+      identifier: template.identifier ?? '',
+      operator: template.operator ?? '>',
+      threshold: template.threshold !== null ? String(template.threshold) : '',
+      conditionsJson: JSON.stringify(template.conditions, null, 2),
+      conditionLogic: template.conditionLogic,
+      actionsJson: JSON.stringify(template.actions, null, 2),
+      forSeconds: String(template.forSeconds),
+      silenceMinutes: String(template.silenceMinutes),
+    }));
+  }
 
   const identifierOptions = useMemo(() => {
     if (!model) return [];
@@ -223,7 +247,9 @@ function RuleFormModal({
         throw new Error('必须为数组');
       }
     } catch (err) {
-      setError(err instanceof Error ? `高级配置 JSON 不正确：${err.message}` : '高级配置 JSON 不正确');
+      setError(
+        err instanceof Error ? `高级配置 JSON 不正确：${err.message}` : '高级配置 JSON 不正确',
+      );
       return;
     }
 
@@ -240,8 +266,7 @@ function RuleFormModal({
       eventLevelFilter:
         form.ruleType === 'event' && form.eventLevelFilter ? form.eventLevelFilter : null,
       // 0 是合法值（关闭收敛窗口），不能用 || 回退为 5
-      silenceMinutes:
-        form.silenceMinutes === '' ? 5 : Number(form.silenceMinutes),
+      silenceMinutes: form.silenceMinutes === '' ? 5 : Number(form.silenceMinutes),
       description: form.description || null,
       conditions,
       conditionLogic: form.conditionLogic,
@@ -291,6 +316,28 @@ function RuleFormModal({
       }
     >
       <form id="rule-form" className="space-y-3.5" onSubmit={handleSubmit}>
+        {!rule && (templates?.length ?? 0) > 0 && (
+          <div className="rounded-xs border border-teal-100 bg-teal-50/40 px-3 py-2">
+            <label className="label">从模板快速创建</label>
+            <select
+              className="input h-8"
+              value=""
+              onChange={(event) => {
+                if (event.target.value) applyTemplate(event.target.value);
+              }}
+            >
+              <option value="">选择常见场景模板…</option>
+              {templates!.map((template) => (
+                <option key={template.key} value={template.key}>
+                  {template.name} · {template.description}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-slate-400">
+              应用模板后会填充类型、条件与动作，可继续调整产品与作用范围。
+            </p>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="label">规则名称</label>
@@ -330,9 +377,7 @@ function RuleFormModal({
             <select
               className="input"
               value={form.level}
-              onChange={(event) =>
-                setForm({ ...form, level: event.target.value as AlarmLevel })
-              }
+              onChange={(event) => setForm({ ...form, level: event.target.value as AlarmLevel })}
             >
               <option value="critical">紧急</option>
               <option value="major">重要</option>
@@ -528,7 +573,8 @@ function RuleFormModal({
             </div>
             <div>
               <label className="label">
-                标签作用域 <span className="font-normal text-slate-400">（逗号分隔，任一命中）</span>
+                标签作用域{' '}
+                <span className="font-normal text-slate-400">（逗号分隔，任一命中）</span>
               </label>
               <input
                 className="input"
@@ -560,7 +606,8 @@ function RuleFormModal({
                 placeholder='[{"type":"alarm"},{"type":"http","url":"https://example.com/hook"}]'
               />
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                支持 alarm / notify / http / mqtt / kafka / rabbitmq / command / transform；留空数组时默认触发告警。
+                支持 alarm / notify / http / mqtt / kafka / rabbitmq / command /
+                transform；留空数组时默认触发告警。
               </p>
             </div>
           </div>
@@ -576,13 +623,7 @@ function RuleFormModal({
   );
 }
 
-function RuleTestModal({
-  rule,
-  onClose,
-}: {
-  rule: AlarmRuleItem | null;
-  onClose: () => void;
-}) {
+function RuleTestModal({ rule, onClose }: { rule: AlarmRuleItem | null; onClose: () => void }) {
   const [paramsText, setParamsText] = useState('{}');
   const [result, setResult] = useState<RuleTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -714,6 +755,66 @@ function RuleTestModal({
   );
 }
 
+function parseDagReplay(detail: unknown): RuleDagNodeResult[] {
+  if (!detail || typeof detail !== 'object') return [];
+  const dag = (detail as { dag?: unknown }).dag;
+  if (!Array.isArray(dag)) return [];
+  return dag.filter(
+    (item): item is RuleDagNodeResult =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as RuleDagNodeResult).id === 'string' &&
+      typeof (item as RuleDagNodeResult).status === 'string',
+  );
+}
+
+/** 执行回放：按执行顺序展示 DAG 节点状态、条件命中与耗时 */
+function ExecutionDagReplay({ detail }: { detail: unknown }) {
+  const nodes = parseDagReplay(detail);
+  if (nodes.length === 0) return null;
+  return (
+    <div className="mt-1.5 rounded-xs border border-mist-200 bg-white px-2.5 py-2">
+      <div className="mb-1.5 text-[11px] text-slate-400">DAG 执行回放</div>
+      <div className="flex flex-wrap gap-1.5">
+        {nodes.map((node) => {
+          const label =
+            node.type === 'condition' || node.type === 'condition-group'
+              ? node.matched
+                ? '命中'
+                : '未命中'
+              : node.status === 'failed'
+                ? '失败'
+                : node.status === 'skipped'
+                  ? '跳过'
+                  : '执行';
+          return (
+            <span
+              key={node.id}
+              title={node.error ?? undefined}
+              className={clsx(
+                'inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[10.5px]',
+                node.status === 'failed'
+                  ? 'border-coral-100 bg-coral-100/40 text-coral-600'
+                  : node.status === 'skipped'
+                    ? 'border-mist-200 bg-mist-50 text-slate-500'
+                    : node.type === 'action'
+                      ? 'border-amber-100 bg-amber-100/40 text-amber-600'
+                      : 'border-teal-100 bg-teal-50 text-teal-700',
+              )}
+            >
+              <span>{node.id}</span>
+              <span className="font-sans">{label}</span>
+              {node.durationMs !== undefined && (
+                <span className="text-[10px] opacity-70">{node.durationMs}ms</span>
+              )}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function RuleExecutionsModal({
   rule,
   onClose,
@@ -754,6 +855,7 @@ function RuleExecutionsModal({
                 <Badge tone="slate">{execution.triggerType}</Badge>
                 <span className="text-slate-400">{execution.deviceId}</span>
               </div>
+              <ExecutionDagReplay detail={execution.detail} />
               <pre className="mt-1.5 max-h-[140px] overflow-auto rounded-xs bg-mist-50 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-slate-600">
                 {JSON.stringify(
                   {
@@ -829,7 +931,10 @@ function RuleVersionsModal({
       ) : (
         <div className="max-h-[420px] divide-y divide-mist-100 overflow-y-auto">
           {data?.map((version, index) => (
-            <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+            <div
+              key={version.id}
+              className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+            >
               <div>
                 <div className="flex items-center gap-2 text-[12px] text-ink-900">
                   <Badge tone={index === 0 ? 'teal' : 'slate'}>v{version.version}</Badge>
@@ -870,13 +975,7 @@ function RuleVersionsModal({
   );
 }
 
-function RuleStatsModal({
-  rule,
-  onClose,
-}: {
-  rule: AlarmRuleItem | null;
-  onClose: () => void;
-}) {
+function RuleStatsModal({ rule, onClose }: { rule: AlarmRuleItem | null; onClose: () => void }) {
   const { data, isLoading, error } = useSWR<RuleStats>(
     rule ? `/alarm-rules/${rule.id}/stats` : null,
     fetcher,
@@ -918,9 +1017,7 @@ function RuleStatsModal({
             </div>
             <div className="rounded-xs border border-mist-200 px-3 py-2">
               <div className="text-[11px] text-slate-400">最近触发</div>
-              <div className="mt-1.5 text-[12px] text-ink-900">
-                {data.lastTriggeredAt ?? '—'}
-              </div>
+              <div className="mt-1.5 text-[12px] text-ink-900">{data.lastTriggeredAt ?? '—'}</div>
             </div>
           </div>
 
@@ -938,9 +1035,7 @@ function RuleStatsModal({
                       className="w-full rounded-t-[2px] bg-teal-500/75 group-hover:bg-teal-600"
                       style={{
                         height: `${
-                          point.total === 0
-                            ? 2
-                            : Math.max(8, Math.round((point.total / max) * 100))
+                          point.total === 0 ? 2 : Math.max(8, Math.round((point.total / max) * 100))
                         }%`,
                       }}
                     />
@@ -1047,9 +1142,7 @@ export function AlarmRulesPage() {
             <span>/</span>
             <span>告警规则</span>
           </div>
-          <h1 className="mt-1.5 text-[20px] font-semibold tracking-tight text-ink-900">
-            告警规则
-          </h1>
+          <h1 className="mt-1.5 text-[20px] font-semibold tracking-tight text-ink-900">告警规则</h1>
           <p className="mt-1 text-[13px] text-slate-600">
             阈值、事件与离线三类规则，命中后自动收敛到告警台账。
           </p>
@@ -1176,9 +1269,7 @@ export function AlarmRulesPage() {
                 <tr key={rule.id}>
                   <td>
                     <div className="text-[13px] font-medium text-ink-900">{rule.name}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {rule.description ?? '—'}
-                    </div>
+                    <div className="text-[11px] text-slate-400">{rule.description ?? '—'}</div>
                   </td>
                   <td>
                     <Badge tone={typeMeta[rule.ruleType]?.tone ?? 'slate'}>
@@ -1194,9 +1285,7 @@ export function AlarmRulesPage() {
                     {rule.productName ?? '全部产品'}
                     {rule.deviceName ? ` / ${rule.deviceName}` : ''}
                   </td>
-                  <td className="font-mono text-[12px] text-slate-600">
-                    {conditionText(rule)}
-                  </td>
+                  <td className="font-mono text-[12px] text-slate-600">{conditionText(rule)}</td>
                   <td className="text-[12px] text-slate-600">{actionText(rule)}</td>
                   <td>
                     <Badge tone={rule.enabled ? 'teal' : 'slate'}>
@@ -1262,12 +1351,7 @@ export function AlarmRulesPage() {
           </table>
         </div>
 
-        <Pagination
-          page={page}
-          pageSize={PAGE_SIZE}
-          total={data?.total ?? 0}
-          onChange={setPage}
-        />
+        <Pagination page={page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onChange={setPage} />
       </div>
 
       <RuleFormModal
@@ -1279,10 +1363,7 @@ export function AlarmRulesPage() {
       />
 
       <RuleTestModal rule={testTarget} onClose={() => setTestTarget(null)} />
-      <RuleExecutionsModal
-        rule={executionsTarget}
-        onClose={() => setExecutionsTarget(null)}
-      />
+      <RuleExecutionsModal rule={executionsTarget} onClose={() => setExecutionsTarget(null)} />
       <RuleVersionsModal
         rule={versionsTarget}
         onClose={() => setVersionsTarget(null)}

@@ -20,6 +20,7 @@ import { RuleDesignerPage } from './pages/alarms/RuleDesignerPage';
 import { ScenesPage } from './pages/scenes/ScenesPage';
 import { SceneDetailPage } from './pages/scenes/SceneDetailPage';
 import { TelemetryPage } from './pages/telemetry/TelemetryPage';
+import { ResourcesPage } from './pages/resources/ResourcesPage';
 
 export default function App() {
   return (
@@ -39,6 +40,7 @@ export default function App() {
           <Route path="devices" element={<DevicesPage />} />
           <Route path="devices/:id" element={<DeviceDetailPage />} />
           <Route path="device-groups" element={<DeviceGroupsPage />} />
+          <Route path="resources" element={<ResourcesPage />} />
           <Route path="scenes" element={<ScenesPage />} />
           <Route path="scenes/:id" element={<SceneDetailPage />} />
           <Route path="telemetry" element={<TelemetryPage />} />

@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import useSWR from 'swr';
-import { Braces, Plus, Server, Trash2, Zap } from 'lucide-react';
+import { Braces, Library, Plus, Server, Trash2, Zap } from 'lucide-react';
 import type {
   DataType,
   ThingEvent,
   ThingModel,
   ThingParam,
+  ThingPart,
   ThingProperty,
   ThingService,
 } from '@iotbase/types';
@@ -14,6 +15,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { toast } from '@/components/ui/Toast';
 import { usePermission } from '@/components/auth/AuthProvider';
+import { ThingPartPickerModal } from './ThingPartPickerModal';
 
 const dataTypes: Array<{ value: DataType; label: string }> = [
   { value: 'int', label: '整数' },
@@ -85,9 +87,7 @@ function ParamEditor({
               <select
                 className="input h-8 w-32 text-[12px]"
                 value={param.dataType}
-                onChange={(event) =>
-                  update(index, { dataType: event.target.value as DataType })
-                }
+                onChange={(event) => update(index, { dataType: event.target.value as DataType })}
               >
                 {dataTypes.map((item) => (
                   <option key={item.value} value={item.value}>
@@ -214,9 +214,7 @@ function PropertyModal({
             <select
               className="input"
               value={form.dataType}
-              onChange={(event) =>
-                setForm({ ...form, dataType: event.target.value as DataType })
-              }
+              onChange={(event) => setForm({ ...form, dataType: event.target.value as DataType })}
             >
               {dataTypes.map((item) => (
                 <option key={item.value} value={item.value}>
@@ -606,13 +604,17 @@ export function ThingModelEditor({
   const [serviceIndex, setServiceIndex] = useState<number | null>(null);
   const [eventOpen, setEventOpen] = useState(false);
   const [eventIndex, setEventIndex] = useState<number | null>(null);
+  const [partPickerOpen, setPartPickerOpen] = useState(false);
 
   function update(partial: Partial<ThingModel>) {
     setDraft({ ...model, ...partial });
     setDirty(true);
   }
 
-  function takenIdentifiers(kind: 'property' | 'service' | 'event', index: number | null): string[] {
+  function takenIdentifiers(
+    kind: 'property' | 'service' | 'event',
+    index: number | null,
+  ): string[] {
     const lists: string[][] = [
       model.properties.map((item) => item.identifier),
       model.services.map((item) => item.identifier),
@@ -623,6 +625,34 @@ export function ThingModelEditor({
       lists[ownKindIndex] = lists[ownKindIndex]!.filter((_, current) => current !== index);
     }
     return lists.flat();
+  }
+
+  function handleImportParts(parts: ThingPart[]) {
+    if (parts.length === 0) return;
+    const properties = [...model.properties];
+    const services = [...model.services];
+    const events = [...model.events];
+    const used = new Set<string>([
+      ...properties.map((item) => item.identifier),
+      ...services.map((item) => item.identifier),
+      ...events.map((item) => item.identifier),
+    ]);
+    let added = 0;
+    for (const part of parts) {
+      if (used.has(part.identifier)) continue;
+      if (part.kind === 'property') properties.push(part.definition as ThingProperty);
+      else if (part.kind === 'service') services.push(part.definition as ThingService);
+      else events.push(part.definition as ThingEvent);
+      used.add(part.identifier);
+      added += 1;
+    }
+    if (added === 0) {
+      toast('所选部件与现有物模型标识符冲突', 'error');
+      return;
+    }
+    update({ properties, services, events });
+    setPartPickerOpen(false);
+    toast(`已导入 ${added} 个部件，保存物模型后生效`);
   }
 
   async function handleSave() {
@@ -663,7 +693,9 @@ export function ThingModelEditor({
   }
 
   if (isLoading && !draft) {
-    return <div className="panel px-4 py-10 text-center text-[13px] text-slate-400">正在加载物模型…</div>;
+    return (
+      <div className="panel px-4 py-10 text-center text-[13px] text-slate-400">正在加载物模型…</div>
+    );
   }
 
   return (
@@ -674,13 +706,19 @@ export function ThingModelEditor({
           {dirty && <Badge tone="amber">有未保存的修改</Badge>}
         </div>
         {canEdit && (
-          <button
-            className="btn btn-primary"
-            onClick={handleSave}
-            disabled={saving || !dirty || !draft}
-          >
-            {saving ? '保存中…' : '保存物模型'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button className="btn btn-ghost" onClick={() => setPartPickerOpen(true)}>
+              <Library size={14} />
+              从部件库导入
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={handleSave}
+              disabled={saving || !dirty || !draft}
+            >
+              {saving ? '保存中…' : '保存物模型'}
+            </button>
+          </div>
         )}
       </div>
 
@@ -778,7 +816,10 @@ export function ThingModelEditor({
           </table>
         </div>
         <div className="border-t border-mist-200 px-4 py-2 text-[11px] text-slate-400">
-          属性上报 Topic：<span className="font-mono">iot/&#123;productKey&#125;/&#123;deviceId&#125;/thing/property/post</span>
+          属性上报 Topic：
+          <span className="font-mono">
+            iot/&#123;productKey&#125;/&#123;deviceId&#125;/thing/property/post
+          </span>
         </div>
       </section>
 
@@ -832,7 +873,9 @@ export function ThingModelEditor({
                     </Badge>
                   </td>
                   <td className="data-num text-[12px] text-slate-600">{item.inputParams.length}</td>
-                  <td className="data-num text-[12px] text-slate-600">{item.outputParams.length}</td>
+                  <td className="data-num text-[12px] text-slate-600">
+                    {item.outputParams.length}
+                  </td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
                       {canEdit && (
@@ -920,10 +963,16 @@ export function ThingModelEditor({
                             : 'slate'
                       }
                     >
-                      {item.eventLevel === 'error' ? '错误' : item.eventLevel === 'warn' ? '警告' : '信息'}
+                      {item.eventLevel === 'error'
+                        ? '错误'
+                        : item.eventLevel === 'warn'
+                          ? '警告'
+                          : '信息'}
                     </Badge>
                   </td>
-                  <td className="data-num text-[12px] text-slate-600">{item.outputParams.length}</td>
+                  <td className="data-num text-[12px] text-slate-600">
+                    {item.outputParams.length}
+                  </td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
                       {canEdit && (
@@ -960,7 +1009,7 @@ export function ThingModelEditor({
 
       <PropertyModal
         open={propertyOpen}
-        initial={propertyIndex !== null ? model.properties[propertyIndex] ?? null : null}
+        initial={propertyIndex !== null ? (model.properties[propertyIndex] ?? null) : null}
         taken={takenIdentifiers('property', propertyIndex)}
         onClose={() => setPropertyOpen(false)}
         onSubmit={(property) => {
@@ -974,7 +1023,7 @@ export function ThingModelEditor({
 
       <ServiceModal
         open={serviceOpen}
-        initial={serviceIndex !== null ? model.services[serviceIndex] ?? null : null}
+        initial={serviceIndex !== null ? (model.services[serviceIndex] ?? null) : null}
         taken={takenIdentifiers('service', serviceIndex)}
         onClose={() => setServiceOpen(false)}
         onSubmit={(service) => {
@@ -988,7 +1037,7 @@ export function ThingModelEditor({
 
       <EventModal
         open={eventOpen}
-        initial={eventIndex !== null ? model.events[eventIndex] ?? null : null}
+        initial={eventIndex !== null ? (model.events[eventIndex] ?? null) : null}
         taken={takenIdentifiers('event', eventIndex)}
         onClose={() => setEventOpen(false)}
         onSubmit={(event) => {
@@ -998,6 +1047,13 @@ export function ThingModelEditor({
           update({ events });
           setEventOpen(false);
         }}
+      />
+
+      <ThingPartPickerModal
+        open={partPickerOpen}
+        model={model}
+        onClose={() => setPartPickerOpen(false)}
+        onImport={handleImportParts}
       />
     </div>
   );

@@ -189,6 +189,13 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`POST /api/scenes/{id}/duplicate`（连同平面图/绘制/设备位置复制）、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）、`GET /api/scenes/{id}/alarms`（场景内设备未清除告警）、`GET /api/scenes/{id}/telemetry`（影子 reported + 物模型名称/单位）；列表/详情返回 `groupName`/`floorNo`，详情含同组 `floors` 摘要；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
 - 控制台：`/scenes` 列表（搜索、绘制预览、复制/删除）与 `/scenes/:id` 平面图（`pages/scenes/*`）；平面图叠加未清除告警（节点红圈/数量角标、工具栏汇总、选中设备告警详情，告警中心支持 `?keyword=` 深链）与最新遥测（工具栏「遥测」开关，节点下方显示两个属性值，数据取自影子 reported）；多楼层通过 `group_name` + `floor_no` 将同组场景作为楼层切换（详情页楼层标签、添加楼层，各楼层独立背景/绘制/布局）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，百分比坐标 + 1% 网格吸附、墙体端点吸附）、拖动房间/墙体、房间右下角缩放、墙体端点编辑、50%–200% 画布缩放、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。
 
+## 资源库（设备模板 / 部件 / 素材）
+
+- 表：`iot_device_template`（名称唯一、`thing_model` JSON 快照、`default_tags`）、`iot_thing_part`（`kind + identifier` 唯一、`definition` JSON）、`iot_asset`（图片 `data_url` MEDIUMTEXT，单张 ≤ 512KB）；初始化 SQL 见 `scripts/init/15-resource.sql`。
+- API：`/api/device-templates`（列表 / 详情 / 从产品创建 / 更新（可 `syncFromProductId` 重新同步物模型）/ 删除 / `POST {id}/apply` 创建产品并写入物模型）、`/api/thing-parts`（列表 / 创建 / `POST bulk` 冲突跳过 / 删除）、`/api/assets`（列表 / 上传 / 删除）。权限 `resource:view/manage`，种子已授权 admin/operator（manage）与 viewer（view）。
+- 控制台 `/resources?tab=templates|parts|assets`；产品物模型编辑器的「从部件库导入」会追加部件并检查标识符冲突，保存物模型后生效。
+- 模板应用失败时删除已创建的空产品；模板 / 部件快照需剥离物模型元素的 `id`，避免复用旧主键。
+
 ## 控制台交互约定
 
 - 全局快捷键：`Ctrl/⌘ + K` 打开命令面板（`CommandPalette`：页面跳转、API 文档、模拟器入口），`Ctrl/⌘ + B` 折叠侧栏；折叠状态存 `localStorage: iotbase_sidebar_collapsed`。

@@ -199,7 +199,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 平面图以压缩后的 JPEG Data URL 存 MySQL（`MEDIUMTEXT`），不依赖文件卷；列表接口只返回缩略图与墙体/房间绘制数据（用于卡片预览），详情返回完整平面图。
 - API：`GET/POST /api/scenes`、`GET/PUT/DELETE /api/scenes/{id}`、`POST /api/scenes/{id}/duplicate`（连同平面图/绘制/设备位置复制）、`PUT /api/scenes/{id}/layout`（全量替换，最多 200 台，坐标 0-100）、`GET /api/scenes/{id}/alarms`（场景内设备未清除告警）、`GET /api/scenes/{id}/telemetry`（影子 reported + 物模型名称/单位）、`GET/POST /api/scenes/{id}/shares`、`DELETE /api/scenes/{id}/shares/{shareId}`；列表/详情返回 `groupName`/`floorNo`，详情含同组 `floors` 摘要；权限 `scene:view/manage`，种子授权 admin/operator/viewer。
 - 公开分享：`GET /api/public/scenes/{token}`（完整场景）与 `GET /api/public/scenes/{token}/live`（告警 / 遥测 / 设备状态），仅 GET 且在 auth 的 `PUBLIC_SCENE_RE` 放行；token 为 `randomBytes(24).toString('base64url')`，`expires_at` 为空表示永久。
-- 控制台：`/scenes` 列表（搜索、绘制预览、复制/删除）与 `/scenes/:id` 平面图（`pages/scenes/*`）；平面图叠加未清除告警（节点红圈/数量角标、工具栏汇总、选中设备告警详情，告警中心支持 `?keyword=` 深链）与最新遥测（工具栏「遥测」开关，节点下方显示两个属性值，数据取自影子 reported）；多楼层通过 `group_name` + `floor_no` 将同组场景作为楼层切换（详情页楼层标签、添加楼层，各楼层独立背景/绘制/布局）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，百分比坐标 + 1% 网格吸附、墙体端点吸附）、拖动房间/墙体、房间右下角缩放、墙体端点编辑、50%–200% 画布缩放、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。告警节点带 `scene-alarm-ring` 脉冲与 `scene-alarm-pulse` 顶部图标，工具栏「告警声」用 Web Audio 播放新告警提示音；「整理布局」支持网格 / 等距 / 居中，房间与墙体支持 Ctrl+C / Ctrl+V 复制粘贴。`/share/scene/:token` 为公开只读大屏（`pages/share/PublicScenePage.tsx`），展示平面图、状态、告警浮层、遥测、提示音与全屏，10 秒刷新。
+- 控制台：`/scenes` 列表（搜索、绘制预览、复制/删除）与 `/scenes/:id` 平面图（`pages/scenes/*`）；平面图叠加未清除告警（节点红圈/数量角标、工具栏汇总、选中设备告警详情，告警中心支持 `?keyword=` 深链）与最新遥测（工具栏「遥测」开关，节点下方显示两个属性值，数据取自影子 reported）；多楼层通过 `group_name` + `floor_no` 将同组场景作为楼层切换（详情页楼层标签、添加楼层，各楼层独立背景/绘制/布局）；编辑模式支持上传平面图、墙体/房间绘制（`drawing_data`，百分比坐标 + 1% 网格吸附、墙体端点吸附）、拖动房间/墙体、房间右下角缩放、墙体端点编辑、50%–200% 画布缩放、从设备库拖拽/点击添加、指针拖动节点、标签、预览与 PNG 导出（`lib/image.ts`，导出包含墙体/房间）；设备状态通过 SSE（`/scenes` 加入 `useLiveStream` 刷新前缀）与 10 秒轮询更新。告警节点带 `scene-alarm-ring` 脉冲与 `scene-alarm-pulse` 顶部图标，工具栏「告警声」用 Web Audio 播放新告警提示音；「整理布局」支持网格 / 等距 / 居中，房间与墙体支持 Ctrl+C / Ctrl+V 复制粘贴。`/share/scene/:token` 为公开只读大屏（`pages/share/PublicScenePage.tsx`），展示平面图、状态、告警浮层、遥测、提示音与全屏，10 秒刷新；画布按场景原始宽高比 + 视口高度计算 `maxWidth`，竖版平面图不会因 `maxHeight` 被压缩变形。
 
 ## 资源库（设备模板 / 部件 / 素材）
 
@@ -229,11 +229,13 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 ## AI 能力
 
-- 表：`iot_ai_model`（密钥 AES-256-GCM 加密，`AI_SECRET_KEY`）、`iot_ai_agent`（模型 / 工具 / 知识库 / MCP 绑定）、`iot_ai_knowledge_base` / `iot_ai_document` / `iot_ai_chunk`、`iot_ai_conversation` / `iot_ai_message`、`iot_ai_approval`、`iot_ai_mcp_server`、`iot_ai_audit`；初始化见 `scripts/init/18-ai.sql`（19 补充 approval.message_id）。
-- `packages/ai`：`chatCompletion` 调用 OpenAI 兼容 `/chat/completions`（支持 tools），`chunkText` + `tokenize` + `searchChunks` 实现 Redis/MySQL 上的 BM25，`connectMcpServer` 支持远程 SSE / Streamable HTTP（不支持 stdio）。
-- API：`/api/ai/*` 提供模型、Agent、内置工具、知识库、MCP、对话、确认与审计；权限 `ai:view/chat/manage`。密钥读写经 `utils/secrets.ts`，列表只返回脱敏值。
+- 表：`iot_ai_model`（密钥 AES-256-GCM 加密，`AI_SECRET_KEY`）、`iot_ai_agent`（模型 / 工具 / 知识库 / MCP / Skill 绑定）、`iot_ai_skill`（提示词 + `tool_keys`）、`iot_ai_knowledge_base` / `iot_ai_document` / `iot_ai_chunk`、`iot_ai_conversation` / `iot_ai_message`、`iot_ai_approval`、`iot_ai_mcp_server`、`iot_ai_api_key`（SHA-256 哈希 + `scopes`）、`iot_ai_audit`；初始化见 `scripts/init/18-ai.sql`（19 补充 approval.message_id，20 Skill，21 API Key）。
+- `packages/ai`：`chatCompletion` 调用 OpenAI 兼容 `/chat/completions`（支持 tools），`chunkText` + `tokenize` + `searchChunks` 实现 Redis/MySQL 上的 BM25，`connectMcpServer` 支持远程 SSE / Streamable HTTP（不支持 stdio），`createMcpHttpHandler` 提供 Streamable HTTP MCP Server（按请求动态取工具，Hono 直接返回 Response）。
+- Agent 与 Skill：Agent 是完整助手实例（模型 / 提示词 / 知识库 / MCP / 工具）；Skill 是复用能力包，本身不绑定模型。`ai-chat.service.ts` 合并 Agent `toolKeys` 与启用 Skill 的 `toolKeys`，并把 Skill 提示词追加到系统提示词。
+- API：`/api/ai/*` 提供模型、Agent、Skill、内置工具、知识库、MCP 客户端、对话、确认、API Key 与审计；权限 `ai:view/chat/manage`。密钥读写经 `utils/secrets.ts`，列表只返回脱敏值。
+- 开放 MCP Server：`POST /api/mcp`（auth `PUBLIC_PATHS` 放行，自行校验 `Authorization: Bearer iotb_sk_...` 或 `X-API-Key`）按 Key `scopes` 过滤 `tools/list` 并二次校验调用，写入 `iot_ai_audit`（`username=mcp:{keyName}`）；`ai-mcp-server.service.ts` 按 Key 缓存 handler，关闭进程时 `closeAll`。
 - 工具注册在 `services/ai-tool.service.ts`：只读工具直接执行，设备指令 / 属性设置 / 建规则标记 danger；MCP 工具一律 danger。Chat 在 `ai-chat.service.ts` 先检索知识库注入提示词，模型返回 tool_calls 后按风险决定直接执行或写入 `iot_ai_approval`，批准后执行并继续模型循环；每轮模型 / 工具 / 确认写入审计。
-- 控制台 `/ai?tab=chat|models|agents|knowledge|mcp|audit`；模型与 MCP 密钥不回显，编辑留空表示保留。`DEEPSEEK_API_KEY` 只用于首次引导创建默认模型，不写入代码或文档。
+- 控制台 `/ai?tab=chat|models|agents|skills|knowledge|mcp|openmcp|audit`；模型 / MCP / API Key 密钥不回显（API Key 仅创建时明文一次），编辑留空表示保留。对话回答使用 Markdown 渲染并支持复制。`DEEPSEEK_API_KEY` 只用于首次引导创建默认模型，不写入代码或文档。
 
 ## 控制台交互约定
 

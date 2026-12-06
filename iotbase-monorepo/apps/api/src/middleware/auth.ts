@@ -7,7 +7,13 @@ import type { AppEnv } from '../types/context.js';
 
 const log = moduleLogger('auth');
 
-const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/health', '/api/openapi.json', '/api/docs']);
+const PUBLIC_PATHS = new Set([
+  '/api/auth/login',
+  '/api/health',
+  '/api/openapi.json',
+  '/api/docs',
+  '/api/system/branding',
+]);
 
 /** JWT 认证：解析 Bearer Token，加载用户与权限到上下文 */
 export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {

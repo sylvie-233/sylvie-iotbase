@@ -3,9 +3,23 @@ import { Permissions } from '@iotbase/types';
 import type { App } from '../app.js';
 import { requirePermission } from '../middleware/auth.js';
 import { configKeyParamSchema, configUpdateSchema } from '../schemas/system.schema.js';
-import { systemConfigSchema } from '../schemas/models.js';
+import { brandingSchema, systemConfigSchema } from '../schemas/models.js';
 import { configService } from '../services/config.service.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
+
+const brandingRoute = createRoute({
+  method: 'get',
+  path: '/api/system/branding',
+  tags: ['系统'],
+  summary: '公开品牌与展示参数（登录页使用，无需鉴权）',
+  responses: {
+    200: {
+      description: '品牌信息',
+      content: { 'application/json': { schema: brandingSchema } },
+    },
+    ...ErrorResponses,
+  },
+});
 
 const listRoute = createRoute({
   method: 'get',
@@ -46,6 +60,11 @@ const updateRoute = createRoute({
 });
 
 export function registerSystemRoutes(app: App): void {
+  app.openapi(brandingRoute, async (c) => {
+    const branding = await configService.getBranding();
+    return c.json(okBody(branding), 200);
+  });
+
   app.openapi(listRoute, async (c) => {
     const configs = await configService.list();
     return c.json(okBody(configs), 200);

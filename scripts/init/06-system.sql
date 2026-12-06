@@ -12,10 +12,14 @@ CREATE TABLE IF NOT EXISTS sys_config (
 INSERT INTO sys_config (config_key, config_value, description)
 VALUES
   ('platform.name', '"Sylvie IoTBase"', '平台名称（控制台展示）'),
+  ('platform.short_name', '"iotbase"', '平台简称（侧栏 / 登录页 Logo）'),
+  ('platform.tagline', '"物联网基础平台"', '平台标语'),
+  ('platform.login_notice', '""', '登录页公告（留空隐藏）'),
   ('platform.timezone', '"Asia/Shanghai"', '平台统一时区'),
   ('mqtt.broker', '"mqtt://localhost:1883"', '接入 Broker 地址（展示用）'),
   ('message.retention_days', '30', '消息日志保留天数（策略说明）'),
   ('device.offline_threshold_minutes', '5', '设备离线判定阈值（分钟）'),
   ('telemetry.default_range', '"1h"', '遥测默认查询区间'),
+  ('feature.emulator_enabled', 'true', '启用设备模拟器入口'),
   ('alarm.webhook_url', '""', '告警 Webhook 通知地址（POST JSON，留空关闭）')
 ON DUPLICATE KEY UPDATE config_key = config_key;

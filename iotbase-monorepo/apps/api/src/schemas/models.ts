@@ -446,7 +446,26 @@ export const systemConfigSchema = z.object({
   value: z.any(),
   description: z.string().nullable(),
   updatedAt: z.string(),
+  label: z.string(),
+  group: z.string(),
+  type: z.enum(['string', 'number', 'boolean', 'select', 'json']),
+  defaultValue: z.any(),
+  options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
 });
+
+export const brandingSchema = apiResponseSchema(
+  z.object({
+    platformName: z.string(),
+    shortName: z.string(),
+    tagline: z.string(),
+    loginNotice: z.string(),
+    broker: z.string(),
+    telemetryDefaultRange: z.string(),
+    features: z.object({ emulator: z.boolean() }),
+  }),
+);
 
 export function paginatedSchema<T extends z.ZodTypeAny>(item: T) {
   return apiResponseSchema(

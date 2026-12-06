@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   Bot,
   BookOpen,
   Check,
   ChevronDown,
+  Copy,
   Loader2,
   MessageCircle,
   Plus,
@@ -83,6 +86,29 @@ function ToolCallCard({ call }: { call: AiToolCallInfo }) {
   );
 }
 
+function CopyMessageButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="rounded p-1 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          })
+          .catch(() => undefined);
+      }}
+      aria-label="复制回复"
+      title={copied ? '已复制' : '复制回复'}
+    >
+      {copied ? <Check size={11} /> : <Copy size={11} />}
+    </button>
+  );
+}
+
 function MessageBubble({ message }: { message: AiMessageItem }) {
   if (message.role === 'tool') {
     return (
@@ -99,7 +125,7 @@ function MessageBubble({ message }: { message: AiMessageItem }) {
   if (message.role === 'system') return null;
   const user = message.role === 'user';
   return (
-    <div className={clsx('flex gap-2.5', user ? 'justify-end' : 'justify-start')}>
+    <div className={clsx('ai-message-in flex gap-2.5', user ? 'justify-end' : 'justify-start')}>
       {!user && (
         <span className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teal-600 text-white">
           <Bot size={14} />
@@ -113,9 +139,15 @@ function MessageBubble({ message }: { message: AiMessageItem }) {
             : 'border border-mist-200 bg-white text-ink-900 shadow-sm',
         )}
       >
-        <div className="whitespace-pre-wrap break-words">
-          {message.content || (message.toolCalls?.length ? '（准备调用工具）' : '')}
-        </div>
+        {user ? (
+          <div className="whitespace-pre-wrap break-words">{message.content}</div>
+        ) : (
+          <div className="ai-markdown break-words">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              {message.content || (message.toolCalls?.length ? '（正在调用工具…）' : '')}
+            </ReactMarkdown>
+          </div>
+        )}
         {message.toolCalls?.map((call) => (
           <ToolCallCard key={call.id} call={call} />
         ))}
@@ -143,8 +175,14 @@ function MessageBubble({ message }: { message: AiMessageItem }) {
             ))}
           </div>
         )}
-        <div className={clsx('mt-1 text-[10px]', user ? 'text-white/60' : 'text-slate-400')}>
-          {formatTime(message.createdAt)}
+        <div
+          className={clsx(
+            'mt-1 flex items-center gap-1 text-[10px]',
+            user ? 'justify-end text-white/60' : 'text-slate-400',
+          )}
+        >
+          <span>{formatTime(message.createdAt)}</span>
+          {!user && message.content && <CopyMessageButton text={message.content} />}
         </div>
       </div>
       {user && (
@@ -224,6 +262,7 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
   const [deciding, setDeciding] = useState(false);
   const [deleting, setDeleting] = useState<AiConversationItem | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [conversationQuery, setConversationQuery] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -233,11 +272,17 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
   }, [activeId, conversations]);
 
   const activeConversation = conversations?.find((item) => item.id === activeId) ?? null;
-  const { data: messages, mutate: mutateMessages } = useSWR<AiMessageItem[]>(
-    activeId ? `/ai/conversations/${activeId}/messages` : null,
-    fetcher,
-    { refreshInterval: 5000 },
+  const filteredConversations = (conversations ?? []).filter((item) =>
+    conversationQuery ? item.title.toLowerCase().includes(conversationQuery.toLowerCase()) : true,
   );
+  const {
+    data: messages,
+    isLoading: messagesLoading,
+    error: messagesError,
+    mutate: mutateMessages,
+  } = useSWR<AiMessageItem[]>(activeId ? `/ai/conversations/${activeId}/messages` : null, fetcher, {
+    refreshInterval: 5000,
+  });
   const { data: pendingApproval, mutate: mutateApproval } = useSWR<AiApprovalItem | null>(
     activeId ? `/ai/conversations/${activeId}/approval` : null,
     fetcher,
@@ -349,13 +394,21 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
               </select>
             )}
           </div>
+          <div className="border-b border-mist-100 px-3 py-2">
+            <input
+              className="input h-7 text-[11.5px]"
+              value={conversationQuery}
+              onChange={(event) => setConversationQuery(event.target.value)}
+              placeholder="搜索对话…"
+            />
+          </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {(conversations?.length ?? 0) === 0 && (
               <div className="px-3 py-8 text-center text-[12px] text-slate-400">
                 还没有对话，点击「新对话」开始
               </div>
             )}
-            {conversations?.map((conversation) => (
+            {filteredConversations.map((conversation) => (
               <div
                 key={conversation.id}
                 className={clsx(
@@ -406,8 +459,25 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
             </span>
           </div>
 
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-            {!activeId ? (
+          <div
+            ref={scrollRef}
+            role="log"
+            aria-live="polite"
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4"
+          >
+            {activeId && messagesLoading && !messages ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-[12px] text-slate-400">
+                <Loader2 size={16} className="animate-spin text-teal-600" />
+                正在加载对话…
+              </div>
+            ) : activeId && messagesError ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-[12px] text-coral-600">
+                对话加载失败：{messagesError.message}
+                <button className="btn btn-ghost h-7" onClick={() => void mutateMessages()}>
+                  重试
+                </button>
+              </div>
+            ) : !activeId ? (
               <EmptyState
                 icon={<Sparkles size={16} />}
                 title="开始与 AI 助手对话"
@@ -447,9 +517,16 @@ export function ChatPanel({ canManage }: { canManage: boolean }) {
               />
             )}
             {sending && (
-              <div className="flex items-center gap-2 pl-10 text-[12px] text-slate-400">
-                <Loader2 size={13} className="animate-spin" />
-                AI 正在思考与调用工具…
+              <div className="ai-message-in flex items-center gap-2 pl-10 text-[12px] text-slate-400">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-600 text-white">
+                  <Bot size={14} />
+                </span>
+                <span className="flex items-center gap-1">
+                  AI 正在思考
+                  <span className="ai-dot" />
+                  <span className="ai-dot" style={{ animationDelay: '120ms' }} />
+                  <span className="ai-dot" style={{ animationDelay: '240ms' }} />
+                </span>
               </div>
             )}
           </div>

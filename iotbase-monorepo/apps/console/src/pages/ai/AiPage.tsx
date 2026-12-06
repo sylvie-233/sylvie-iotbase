@@ -1,5 +1,14 @@
 import { useSearchParams } from 'react-router-dom';
-import { Bot, BookOpen, Cpu, MessageCircle, Plug, ScrollText, ShieldAlert } from 'lucide-react';
+import {
+  Bot,
+  BookOpen,
+  Cpu,
+  MessageCircle,
+  Plug,
+  ScrollText,
+  ShieldAlert,
+  Wand2,
+} from 'lucide-react';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { clsx } from 'clsx';
 import { ChatPanel } from './ChatPanel';
@@ -7,6 +16,8 @@ import { ModelsPanel } from './ModelsPanel';
 import { AgentsPanel } from './AgentsPanel';
 import { KnowledgePanel } from './KnowledgePanel';
 import { McpPanel } from './McpPanel';
+import { SkillsPanel } from './SkillsPanel';
+import { OpenMcpPanel } from './OpenMcpPanel';
 import { AuditPanel } from './AuditPanel';
 
 export function AiPage() {
@@ -20,8 +31,10 @@ export function AiPage() {
       ? [
           { key: 'models', label: '模型', icon: <Cpu size={14} /> },
           { key: 'agents', label: 'Agent', icon: <Bot size={14} /> },
+          { key: 'skills', label: 'Skill', icon: <Wand2 size={14} /> },
           { key: 'knowledge', label: '知识库', icon: <BookOpen size={14} /> },
           { key: 'mcp', label: 'MCP', icon: <Plug size={14} /> },
+          { key: 'openmcp', label: '开放 MCP', icon: <Plug size={14} /> },
         ]
       : []),
     ...(canManage ? [{ key: 'audit', label: '审计', icon: <ScrollText size={14} /> }] : []),
@@ -94,8 +107,10 @@ export function AiPage() {
       {tab === 'chat' && <ChatPanel canManage={canManage} />}
       {tab === 'models' && <ModelsPanel />}
       {tab === 'agents' && <AgentsPanel />}
+      {tab === 'skills' && <SkillsPanel />}
       {tab === 'knowledge' && <KnowledgePanel />}
       {tab === 'mcp' && <McpPanel />}
+      {tab === 'openmcp' && <OpenMcpPanel />}
       {tab === 'audit' && <AuditPanel />}
     </div>
   );

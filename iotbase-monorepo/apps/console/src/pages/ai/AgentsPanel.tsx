@@ -7,6 +7,7 @@ import type {
   AiKnowledgeBaseItem,
   AiMcpServerItem,
   AiModelItem,
+  AiSkillItem,
   AiToolInfo,
 } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
@@ -27,6 +28,7 @@ interface AgentForm {
   systemPrompt: string;
   modelId: string;
   toolKeys: string[];
+  skillIds: number[];
   mcpServerIds: number[];
   knowledgeBaseId: string;
   enabled: boolean;
@@ -40,6 +42,7 @@ function emptyForm(models: AiModelItem[]): AgentForm {
       '你是 IoTBase 物联网平台助手。帮助用户查询设备、遥测、告警，并在用户确认后执行设备指令或创建规则。回答简洁准确，不编造数据。',
     modelId: String(models.find((model) => model.isDefault)?.id ?? models[0]?.id ?? ''),
     toolKeys: [],
+    skillIds: [],
     mcpServerIds: [],
     knowledgeBaseId: '',
     enabled: true,
@@ -51,6 +54,7 @@ function AgentModal({
   agent,
   models,
   tools,
+  skills,
   bases,
   mcpServers,
   onClose,
@@ -60,6 +64,7 @@ function AgentModal({
   agent: AiAgentItem | null;
   models: AiModelItem[];
   tools: AiToolInfo[];
+  skills: AiSkillItem[];
   bases: AiKnowledgeBaseItem[];
   mcpServers: AiMcpServerItem[];
   onClose: () => void;
@@ -80,6 +85,7 @@ function AgentModal({
             systemPrompt: agent.systemPrompt,
             modelId: String(agent.modelId),
             toolKeys: agent.toolKeys,
+            skillIds: agent.skillIds,
             mcpServerIds: agent.mcpServerIds,
             knowledgeBaseId: agent.knowledgeBaseId ? String(agent.knowledgeBaseId) : '',
             enabled: agent.enabled,
@@ -94,6 +100,15 @@ function AgentModal({
       toolKeys: current.toolKeys.includes(key)
         ? current.toolKeys.filter((item) => item !== key)
         : [...current.toolKeys, key],
+    }));
+  }
+
+  function toggleSkill(id: number): void {
+    setForm((current) => ({
+      ...current,
+      skillIds: current.skillIds.includes(id)
+        ? current.skillIds.filter((item) => item !== id)
+        : [...current.skillIds, id],
     }));
   }
 
@@ -117,6 +132,7 @@ function AgentModal({
         systemPrompt: form.systemPrompt.trim(),
         modelId: Number(form.modelId),
         toolKeys: form.toolKeys,
+        skillIds: form.skillIds,
         mcpServerIds: form.mcpServerIds,
         knowledgeBaseId: form.knowledgeBaseId ? Number(form.knowledgeBaseId) : null,
         enabled: form.enabled,
@@ -281,6 +297,37 @@ function AgentModal({
           </div>
         </div>
 
+        {skills.length > 0 && (
+          <div>
+            <label className="label">引用的 Skill（提示词与工具集自动合并）</label>
+            <div className="rounded-xs border border-mist-200">
+              {skills.map((skill) => (
+                <label
+                  key={skill.id}
+                  className="flex cursor-pointer items-start gap-2 border-b border-mist-100 px-3 py-2 last:border-0 hover:bg-mist-50"
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-teal-600"
+                    checked={form.skillIds.includes(skill.id)}
+                    onChange={() => toggleSkill(skill.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[12px] text-ink-900">{skill.name}</span>
+                      {skill.category && <Badge tone="blue">{skill.category}</Badge>}
+                      {!skill.enabled && <Badge tone="slate">停用</Badge>}
+                    </div>
+                    <p className="mt-0.5 line-clamp-1 text-[10.5px] text-slate-500">
+                      {skill.description || skill.prompt.slice(0, 80)}
+                    </p>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
         {mcpServers.length > 0 && (
           <div>
             <label className="label">MCP 服务器（其工具默认需要人工确认）</label>
@@ -321,6 +368,7 @@ export function AgentsPanel() {
   const { data, isLoading, error, mutate } = useSWR<AiAgentItem[]>('/ai/agents', fetcher);
   const { data: models } = useSWR<AiModelItem[]>('/ai/models', fetcher);
   const { data: tools } = useSWR<AiToolInfo[]>('/ai/tools', fetcher);
+  const { data: skills } = useSWR<AiSkillItem[]>('/ai/skills', fetcher);
   const { data: bases } = useSWR<AiKnowledgeBaseItem[]>('/ai/knowledge-bases', fetcher);
   const { data: mcpServers } = useSWR<AiMcpServerItem[]>('/ai/mcp-servers', fetcher);
   const [open, setOpen] = useState(false);
@@ -405,6 +453,9 @@ export function AgentsPanel() {
               <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10.5px]">
                 <Badge tone="blue">{agent.modelName ?? `模型 #${agent.modelId}`}</Badge>
                 <Badge tone="slate">{agent.toolKeys.length} 个工具</Badge>
+                {agent.skillIds.length > 0 && (
+                  <Badge tone="amber">{agent.skillIds.length} 个 Skill</Badge>
+                )}
                 {agent.knowledgeBaseName && <Badge tone="teal">{agent.knowledgeBaseName}</Badge>}
                 {agent.mcpServerIds.length > 0 && (
                   <Badge tone="amber">{agent.mcpServerIds.length} 个 MCP</Badge>
@@ -439,6 +490,7 @@ export function AgentsPanel() {
         agent={editing}
         models={models ?? []}
         tools={tools ?? []}
+        skills={skills ?? []}
         bases={bases ?? []}
         mcpServers={mcpServers ?? []}
         onClose={() => setOpen(false)}

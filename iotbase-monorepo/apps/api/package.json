@@ -24,6 +24,7 @@
     "@iotbase/mqtt": "workspace:*",
     "@iotbase/observability": "workspace:*",
     "@iotbase/queue": "workspace:*",
+    "@iotbase/rule-engine": "workspace:*",
     "@iotbase/tsdb": "workspace:*",
     "@iotbase/types": "workspace:*",
     "@iotbase/utils": "workspace:*",

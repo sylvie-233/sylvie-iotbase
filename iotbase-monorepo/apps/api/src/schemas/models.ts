@@ -400,6 +400,22 @@ export const alarmRuleSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const ruleTemplateSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  description: z.string(),
+  ruleType: z.enum(['threshold', 'event', 'offline']),
+  level: z.enum(['critical', 'major', 'minor', 'info']),
+  identifier: z.string().nullable(),
+  operator: z.enum(['>', '>=', '<', '<=', '=', '!=']).nullable(),
+  threshold: z.number().nullable(),
+  conditions: z.array(ruleConditionSchema),
+  conditionLogic: z.enum(['AND', 'OR']),
+  actions: z.array(ruleActionSchema),
+  forSeconds: z.number(),
+  silenceMinutes: z.number(),
+});
+
 export const ruleExecutionSchema = z.object({
   id: z.number(),
   ruleId: z.number(),

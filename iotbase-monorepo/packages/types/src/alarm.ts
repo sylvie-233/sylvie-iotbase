@@ -19,50 +19,56 @@ export interface RuleCondition {
 
 export type RuleConditionLogic = 'AND' | 'OR';
 
+/** 所有动作共享的触发时机配置 */
+export interface RuleActionTiming {
+  /** 动作级分支条件 */
+  when?: RuleCondition;
+  /** 执行前延迟秒数（0-300），由规则 Worker 等待 */
+  delaySeconds?: number;
+  /** 每日生效窗口（北京时间 HH:mm），需同时填写；跨午夜表示次日结束 */
+  windowStart?: string;
+  windowEnd?: string;
+}
+
 /** 规则动作 */
 export type RuleAction =
-  | { type: 'alarm'; level?: AlarmLevel; content?: string; when?: RuleCondition }
-  | { type: 'notify'; title?: string; content?: string; when?: RuleCondition }
-  | {
+  | ({ type: 'alarm'; level?: AlarmLevel; content?: string } & RuleActionTiming)
+  | ({ type: 'notify'; title?: string; content?: string } & RuleActionTiming)
+  | ({
       type: 'http';
       url: string;
       method?: 'POST' | 'PUT';
       body?: string;
       headers?: Record<string, string>;
       retry?: number;
-      when?: RuleCondition;
-    }
-  | { type: 'mqtt'; topic: string; payload?: string; retry?: number; when?: RuleCondition }
-  | {
+    } & RuleActionTiming)
+  | ({ type: 'mqtt'; topic: string; payload?: string; retry?: number } & RuleActionTiming)
+  | ({
       type: 'kafka';
       topic: string;
       key?: string;
       payload?: string;
       retry?: number;
-      when?: RuleCondition;
-    }
-  | {
+    } & RuleActionTiming)
+  | ({
       type: 'rabbitmq';
       exchange?: string;
       routingKey?: string;
       queue?: string;
       payload?: string;
       retry?: number;
-      when?: RuleCondition;
-    }
-  | {
+    } & RuleActionTiming)
+  | ({
       type: 'command';
       kind: 'service' | 'property-set';
       identifier?: string;
       params?: Record<string, unknown>;
-      when?: RuleCondition;
-    }
-  | {
+    } & RuleActionTiming)
+  | ({
       /** 变量转换动作：将模板渲染结果写入本次执行的 vars，供后续动作模板使用（不执行任意代码） */
       type: 'transform';
       mapping: Record<string, string>;
-      when?: RuleCondition;
-    };
+    } & RuleActionTiming);
 
 export interface AlarmRuleItem {
   id: number;
@@ -121,8 +127,14 @@ export interface AlarmRuleInput {
 /** 可视化编排：dag=true 时按连线执行（条件节点可走满足/不满足出口） */
 export interface RuleGraphNode {
   id: string;
-  type: 'trigger' | 'condition' | 'action';
+  type: 'trigger' | 'condition' | 'condition-group' | 'action';
   position: { x: number; y: number };
+  /** 汇聚方式：first=首个父分支到达即执行（默认），all=等待所有父分支结束后执行一次 */
+  joinMode?: 'first' | 'all';
+  /** condition-group 节点组合的条件索引（对应 rule.conditions） */
+  conditionIndices?: number[];
+  /** condition-group 节点内部的 AND / OR */
+  groupLogic?: 'AND' | 'OR';
 }
 
 export interface RuleGraphEdge {
@@ -138,16 +150,24 @@ export interface RuleGraph {
   edges: RuleGraphEdge[];
   /** 新版编排保存为 true；旧数据缺省时仍按 conditions + actions 线性执行 */
   dag?: boolean;
+  /** DAG 动作并发上限，0 / 缺省表示不限 */
+  dagConcurrency?: number;
+  /** DAG 动作失败策略：continue=继续执行其他分支（默认），abort=中止后续动作 */
+  dagFailurePolicy?: 'continue' | 'abort';
 }
 
 /** DAG 单节点执行结果（调试与执行记录） */
 export interface RuleDagNodeResult {
   id: string;
-  type: 'trigger' | 'condition' | 'action';
+  type: 'trigger' | 'condition' | 'condition-group' | 'action';
   status: 'executed' | 'skipped' | 'failed';
   matched?: boolean;
   actionType?: string;
   error?: string;
+  /** 节点开始时间（ISO8601） */
+  startedAt?: string;
+  /** 节点耗时（毫秒） */
+  durationMs?: number;
 }
 
 /** 规则执行记录（命中后） */
@@ -180,6 +200,23 @@ export interface RuleTestResult {
   detail: unknown;
   /** DAG 模式的节点执行预览 */
   dag?: RuleDagNodeResult[];
+}
+
+/** 规则模板（常见场景一键套用） */
+export interface RuleTemplateItem {
+  key: string;
+  name: string;
+  description: string;
+  ruleType: AlarmRuleType;
+  level: AlarmLevel;
+  identifier: string | null;
+  operator: ThresholdOperator | null;
+  threshold: number | null;
+  conditions: RuleCondition[];
+  conditionLogic: RuleConditionLogic;
+  actions: RuleAction[];
+  forSeconds: number;
+  silenceMinutes: number;
 }
 
 /** 规则版本快照 */

@@ -19,9 +19,11 @@ import {
   paginatedSchema,
   ruleExecutionSchema,
   ruleStatsSchema,
+  ruleTemplateSchema,
   ruleTestResultSchema,
   ruleVersionSchema,
 } from '../schemas/models.js';
+import { RULE_TEMPLATES } from '../config/rule-templates.js';
 import { alarmService } from '../services/alarm.service.js';
 import { nowDateTime } from '@iotbase/utils';
 import { toCsv } from '../utils/csv.js';
@@ -58,6 +60,24 @@ const createRuleRoute = createRoute({
     200: {
       description: '创建成功',
       content: { 'application/json': { schema: apiResponseSchema(alarmRuleSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const ruleTemplatesRoute = createRoute({
+  method: 'get',
+  path: '/api/alarm-rules/templates',
+  tags: ['告警'],
+  summary: '规则模板列表（常见场景）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.ALARM_VIEW)] as const,
+  responses: {
+    200: {
+      description: '规则模板',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.array(ruleTemplateSchema)) },
+      },
     },
     ...ErrorResponses,
   },
@@ -344,6 +364,10 @@ export function registerAlarmRoutes(app: App): void {
     const input = c.req.valid('json');
     const rule = await alarmService.createRule(input, operator.id);
     return c.json(okBody(rule, '规则已创建'), 200);
+  });
+
+  app.openapi(ruleTemplatesRoute, async (c) => {
+    return c.json(okBody(RULE_TEMPLATES), 200);
   });
 
   app.openapi(ruleDetailRoute, async (c) => {

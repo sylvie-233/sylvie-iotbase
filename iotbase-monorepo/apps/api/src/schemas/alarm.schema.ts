@@ -12,18 +12,27 @@ export const ruleConditionSchema = z.object({
   value: z.union([z.number(), z.string().max(128), z.boolean()]),
 });
 
+const hhmmSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式应为 HH:mm');
+
+const actionTimingFields = {
+  when: ruleConditionSchema.optional(),
+  delaySeconds: z.number().int().min(0).max(300).optional(),
+  windowStart: hhmmSchema.optional(),
+  windowEnd: hhmmSchema.optional(),
+};
+
 export const ruleActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('alarm'),
     level: alarmLevelEnum.optional(),
     content: z.string().max(255).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('notify'),
     title: z.string().max(128).optional(),
     content: z.string().max(1000).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('http'),
@@ -36,14 +45,14 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     body: z.string().max(4000).optional(),
     headers: z.record(z.string()).optional(),
     retry: z.number().int().min(0).max(3).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('mqtt'),
     topic: z.string().min(1).max(256),
     payload: z.string().max(4000).optional(),
     retry: z.number().int().min(0).max(3).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('kafka'),
@@ -51,7 +60,7 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     key: z.string().max(200).optional(),
     payload: z.string().max(4000).optional(),
     retry: z.number().int().min(0).max(3).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('rabbitmq'),
@@ -60,19 +69,19 @@ export const ruleActionSchema = z.discriminatedUnion('type', [
     queue: z.string().max(200).optional(),
     payload: z.string().max(4000).optional(),
     retry: z.number().int().min(0).max(3).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('command'),
     kind: z.enum(['service', 'property-set']),
     identifier: z.string().max(64).optional(),
     params: z.record(z.unknown()).optional(),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
   z.object({
     type: z.literal('transform'),
     mapping: z.record(z.string().max(500)),
-    when: ruleConditionSchema.optional(),
+    ...actionTimingFields,
   }),
 ]);
 
@@ -100,8 +109,11 @@ export const alarmRuleInputSchema = z.object({
       nodes: z.array(
         z.object({
           id: z.string().max(64),
-          type: z.enum(['trigger', 'condition', 'action']),
+          type: z.enum(['trigger', 'condition', 'condition-group', 'action']),
           position: z.object({ x: z.number(), y: z.number() }),
+          joinMode: z.enum(['first', 'all']).optional(),
+          conditionIndices: z.array(z.number().int().min(0)).max(10).optional(),
+          groupLogic: z.enum(['AND', 'OR']).optional(),
         }),
       ),
       edges: z.array(
@@ -113,6 +125,8 @@ export const alarmRuleInputSchema = z.object({
         }),
       ),
       dag: z.boolean().optional(),
+      dagConcurrency: z.number().int().min(0).max(32).optional(),
+      dagFailurePolicy: z.enum(['continue', 'abort']).optional(),
     })
     .nullish(),
 });

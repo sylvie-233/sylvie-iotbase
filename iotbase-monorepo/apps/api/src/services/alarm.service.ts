@@ -87,17 +87,20 @@ import {
   buildRuleDag,
   describeConditions,
   evaluateConditions,
+  executeRuleDag,
   hasAlarmAction,
   renderTemplate,
   renderTransform,
   ruleScopeMatches,
   validateRuleDag,
   type RuleDag,
-} from './rule-engine.js';
+} from '@iotbase/rule-engine';
 
 const log = moduleLogger('alarm');
 const THRESHOLD_OPERATORS = new Set(['>', '>=', '<', '<=', '=', '!=']);
 const NETWORK_ACTION_TYPES = new Set(['http', 'mqtt', 'kafka', 'rabbitmq']);
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MAX_ACTION_DELAY_SECONDS = 300;
 
 /** 动作熔断期间抛出，调用方按「跳过」而不是失败处理 */
 export class ActionCircuitOpenError extends Error {
@@ -322,6 +325,33 @@ function sanitizeActionWhen(raw: RuleCondition | undefined): RuleCondition | und
   };
 }
 
+function sanitizeActionTiming(action: RuleAction): {
+  when?: RuleCondition;
+  delaySeconds?: number;
+  windowStart?: string;
+  windowEnd?: string;
+} {
+  const timing: {
+    when?: RuleCondition;
+    delaySeconds?: number;
+    windowStart?: string;
+    windowEnd?: string;
+  } = {};
+  const when = sanitizeActionWhen(action.when);
+  if (when) timing.when = when;
+  const delay = Math.floor(Number(action.delaySeconds));
+  if (Number.isFinite(delay) && delay > 0) {
+    timing.delaySeconds = Math.min(MAX_ACTION_DELAY_SECONDS, delay);
+  }
+  if (action.windowStart && HHMM_RE.test(action.windowStart)) {
+    timing.windowStart = action.windowStart;
+  }
+  if (action.windowEnd && HHMM_RE.test(action.windowEnd)) {
+    timing.windowEnd = action.windowEnd;
+  }
+  return timing;
+}
+
 function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
   const actions: RuleAction[] = [];
   for (const action of (raw ?? []).slice(0, 10)) {
@@ -332,7 +362,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           type: 'alarm',
           level: action.level,
           content: action.content?.slice(0, 255),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'notify':
@@ -340,7 +370,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           type: 'notify',
           title: action.title?.slice(0, 128),
           content: action.content?.slice(0, 1000),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'http':
@@ -352,7 +382,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           body: action.body?.slice(0, 4000),
           headers: action.headers,
           retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'mqtt':
@@ -362,7 +392,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           topic: action.topic.slice(0, 256),
           payload: action.payload?.slice(0, 4000),
           retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'kafka':
@@ -373,7 +403,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           key: action.key?.slice(0, 200),
           payload: action.payload?.slice(0, 4000),
           retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'rabbitmq':
@@ -385,7 +415,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           queue: action.queue?.slice(0, 200),
           payload: action.payload?.slice(0, 4000),
           retry: Math.min(3, Math.max(0, Number(action.retry) || 0)),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'transform':
@@ -397,7 +427,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
               String(value).slice(0, 500),
             ]),
           ),
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       case 'command':
@@ -407,7 +437,7 @@ function sanitizeActions(raw: RuleAction[] | undefined): RuleAction[] {
           kind: action.kind === 'service' ? 'service' : 'property-set',
           identifier: action.identifier?.slice(0, 64),
           params: action.params ?? {},
-          when: sanitizeActionWhen(action.when),
+          ...sanitizeActionTiming(action),
         });
         break;
       default:
@@ -767,7 +797,7 @@ class AlarmService {
     const graph = parseJson<RuleGraph | null>(rule.graph, null);
     const { dag } = buildRuleDag(graph);
     if (dag) {
-      const plan = this.planDag(dag, conditions, previewActions, input.params);
+      const plan = await this.planDag(dag, conditions, previewActions, input.params);
       return {
         matched,
         conditionLogic: rule.conditionLogic,
@@ -797,74 +827,40 @@ class AlarmService {
   }
 
   /** 调试用 DAG 预览：不执行动作，只返回节点路径与将被执行的动作 */
-  private planDag(
+  private async planDag(
     dag: RuleDag,
     conditions: RuleCondition[],
     actions: RuleAction[],
     source: Record<string, unknown>,
-  ): { nodes: RuleDagNodeResult[]; actions: RuleAction[] } {
-    const nodes: RuleDagNodeResult[] = [];
+  ): Promise<{ nodes: RuleDagNodeResult[]; actions: RuleAction[] }> {
     const selected: RuleAction[] = [];
-    const visited = new Set<string>();
-
-    function runOutgoing(nodeId: string, handle: 'true' | 'false' | null): void {
-      const edges = (dag.outgoing.get(nodeId) ?? []).filter(
-        (edge) => handle === null || edge.handle === handle,
-      );
-      for (const edge of edges) runNode(edge.target);
-    }
-
-    function runNode(nodeId: string): void {
-      if (visited.has(nodeId)) return;
-      visited.add(nodeId);
-      const node = dag.nodes.get(nodeId);
-      if (!node) return;
-      if (node.type === 'trigger') {
-        nodes.push({ id: nodeId, type: 'trigger', status: 'executed' });
-        runOutgoing(nodeId, null);
-        return;
-      }
-      if (node.type === 'condition') {
-        const condition = conditions[node.conditionIndex ?? -1];
-        if (!condition) {
-          nodes.push({ id: nodeId, type: 'condition', status: 'skipped' });
-          return;
+    const plan = await executeRuleDag(dag, {
+      evaluateCondition: (index) => {
+        const condition = conditions[index];
+        return condition ? evaluateConditions([condition], 'AND', source).matched : false;
+      },
+      evaluateConditionGroup: (indices, groupLogic) => {
+        const subset = indices
+          .map((index) => conditions[index])
+          .filter((item): item is RuleCondition => Boolean(item));
+        return subset.length > 0 ? evaluateConditions(subset, groupLogic, source).matched : false;
+      },
+      actionEnabled: (index) => {
+        const action = actions[index];
+        if (!action) return false;
+        if (action.when && !evaluateConditions([action.when], 'AND', source).matched) {
+          return false;
         }
-        const { matched } = evaluateConditions([condition], 'AND', source);
-        nodes.push({ id: nodeId, type: 'condition', status: 'executed', matched });
-        runOutgoing(nodeId, matched ? 'true' : 'false');
-        return;
-      }
-      const action = actions[node.actionIndex ?? -1];
-      if (!action) {
-        nodes.push({ id: nodeId, type: 'action', status: 'skipped' });
-        return;
-      }
-      if (action.when) {
-        const gate = evaluateConditions([action.when], 'AND', source);
-        if (!gate.matched) {
-          nodes.push({
-            id: nodeId,
-            type: 'action',
-            status: 'skipped',
-            actionType: action.type,
-          });
-          runOutgoing(nodeId, null);
-          return;
-        }
-      }
-      selected.push(action);
-      nodes.push({
-        id: nodeId,
-        type: 'action',
-        status: 'executed',
-        actionType: action.type,
-      });
-      runOutgoing(nodeId, null);
-    }
-
-    runNode(dag.triggerId);
-    return { nodes, actions: selected };
+        return this.actionInWindow(action);
+      },
+      getActionType: (index) => actions[index]?.type ?? 'unknown',
+      executeAction: async (index) => {
+        const action = actions[index];
+        if (action) selected.push(action);
+        return 'executed';
+      },
+    });
+    return { nodes: plan.nodeResults, actions: selected };
   }
 
   async listRecords(query: AlarmRecordListQuery): Promise<Paginated<AlarmRecordItem>> {
@@ -1304,6 +1300,62 @@ class AlarmService {
     );
   }
 
+  /** 动作每日生效窗口（北京时间 HH:mm，支持跨午夜）；未配置或格式错误时视为全天可用 */
+  private actionInWindow(action: RuleAction): boolean {
+    const start = action.windowStart?.trim();
+    const end = action.windowEnd?.trim();
+    if (!start || !end || !HHMM_RE.test(start) || !HHMM_RE.test(end)) return true;
+    if (start === end) return true;
+    const current = formatDateTime().slice(11, 16);
+    return start < end ? current >= start && current < end : current >= start || current < end;
+  }
+
+  /** 执行动作前的时机控制：每日窗口 + 延迟（最多 300 秒）；返回 skipped 表示未执行 */
+  private async runScheduledAction(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    action: RuleAction,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+    vars: Record<string, unknown>,
+    actionIndex: number,
+  ): Promise<'executed' | 'skipped'> {
+    if (!this.actionInWindow(action)) return 'skipped';
+    const delaySeconds = Math.min(
+      MAX_ACTION_DELAY_SECONDS,
+      Math.max(0, Math.floor(Number(action.delaySeconds) || 0)),
+    );
+    if (delaySeconds > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000));
+      // 延迟后再次校验窗口，避免跨出每日生效时间
+      if (!this.actionInWindow(action)) return 'skipped';
+    }
+    await withSpan(
+      `rule.action.${action.type}`,
+      () =>
+        this.executeAction(
+          rule,
+          device,
+          action,
+          triggerType,
+          source,
+          results,
+          logic,
+          vars,
+          actionIndex,
+        ),
+      {
+        'rule.id': rule.id,
+        'action.type': action.type,
+        'device.id': device.id,
+        'action.delay_seconds': delaySeconds,
+      },
+    );
+    return 'executed';
+  }
+
   private async executeActions(
     rule: AlarmRuleRow,
     device: DeviceItem,
@@ -1316,7 +1368,45 @@ class AlarmService {
     const graph = parseJson<RuleGraph | null>(rule.graph, null);
     const { dag, error } = buildRuleDag(graph);
     if (dag) {
-      const outcome = await this.executeDag(rule, device, triggerType, source, results, logic, dag);
+      const actions = this.runtimeActions(rule);
+      const conditions = ruleRuntimeConditions(rule);
+      const outcome = await executeRuleDag(dag, {
+        evaluateCondition: (index) => {
+          const condition = conditions[index];
+          return condition ? evaluateConditions([condition], 'AND', source).matched : false;
+        },
+        evaluateConditionGroup: (indices, groupLogic) => {
+          const subset = indices
+            .map((index) => conditions[index])
+            .filter((item): item is RuleCondition => Boolean(item));
+          return subset.length > 0 ? evaluateConditions(subset, groupLogic, source).matched : false;
+        },
+        actionEnabled: (index) => {
+          const action = actions[index];
+          if (!action?.when) return true;
+          return evaluateConditions([action.when], 'AND', source).matched;
+        },
+        getActionType: (index) => actions[index]?.type ?? 'unknown',
+        onActionSkipped: (index) => {
+          const action = actions[index];
+          if (action) recordRuleAction(action.type, 'skipped');
+        },
+        executeAction: (index, context) => {
+          const action = actions[index];
+          if (!action) return Promise.resolve('skipped');
+          return this.runScheduledAction(
+            rule,
+            device,
+            action,
+            triggerType,
+            source,
+            results,
+            logic,
+            context.vars,
+            index,
+          );
+        },
+      });
       await this.recordExecution(
         rule,
         device,
@@ -1349,23 +1439,23 @@ class AlarmService {
         }
       }
       try {
-        await withSpan(
-          `rule.action.${action.type}`,
-          () =>
-            this.executeAction(
-              rule,
-              device,
-              action,
-              triggerType,
-              source,
-              results,
-              logic,
-              vars,
-              actionIndex,
-            ),
-          { 'rule.id': rule.id, 'action.type': action.type, 'device.id': device.id },
+        const status = await this.runScheduledAction(
+          rule,
+          device,
+          action,
+          triggerType,
+          source,
+          results,
+          logic,
+          vars,
+          actionIndex,
         );
-        actionResults.push({ type: action.type, ok: true });
+        if (status === 'skipped') {
+          actionResults.push({ type: action.type, ok: true, skipped: true });
+          recordRuleAction(action.type, 'skipped');
+        } else {
+          actionResults.push({ type: action.type, ok: true });
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const circuitOpen = error instanceof ActionCircuitOpenError;
@@ -1392,132 +1482,6 @@ class AlarmService {
       undefined,
       matched,
     );
-  }
-
-  /** 按 DAG 连线执行：条件节点走满足/不满足出口，多出口并行，汇聚节点只执行一次 */
-  private async executeDag(
-    rule: AlarmRuleRow,
-    device: DeviceItem,
-    triggerType: 'threshold' | 'event' | 'offline',
-    source: Record<string, unknown>,
-    results: ReturnType<typeof evaluateConditions>['results'],
-    logic: RuleConditionLogic,
-    dag: RuleDag,
-  ): Promise<{
-    actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }>;
-    nodeResults: RuleDagNodeResult[];
-  }> {
-    const actions = this.runtimeActions(rule);
-    const conditions = ruleRuntimeConditions(rule);
-    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> =
-      [];
-    const nodeResults: RuleDagNodeResult[] = [];
-    const vars: Record<string, unknown> = {};
-    const executed = new Set<string>();
-    const service = this;
-
-    async function runOutgoing(nodeId: string, handle: 'true' | 'false' | null): Promise<void> {
-      const edges = (dag.outgoing.get(nodeId) ?? []).filter(
-        (edge) => handle === null || edge.handle === handle,
-      );
-      await Promise.allSettled(edges.map((edge) => runNode(edge.target)));
-    }
-
-    async function runNode(nodeId: string): Promise<void> {
-      if (executed.has(nodeId)) return;
-      executed.add(nodeId);
-      const node = dag.nodes.get(nodeId);
-      if (!node) return;
-      if (node.type === 'trigger') {
-        nodeResults.push({ id: nodeId, type: 'trigger', status: 'executed' });
-        await runOutgoing(nodeId, null);
-        return;
-      }
-      if (node.type === 'condition') {
-        const condition = conditions[node.conditionIndex ?? -1];
-        if (!condition) {
-          nodeResults.push({ id: nodeId, type: 'condition', status: 'skipped' });
-          return;
-        }
-        const { matched: conditionMatched } = evaluateConditions([condition], 'AND', source);
-        nodeResults.push({
-          id: nodeId,
-          type: 'condition',
-          status: 'executed',
-          matched: conditionMatched,
-        });
-        await runOutgoing(nodeId, conditionMatched ? 'true' : 'false');
-        return;
-      }
-      const action = actions[node.actionIndex ?? -1];
-      if (!action) {
-        nodeResults.push({ id: nodeId, type: 'action', status: 'skipped' });
-        return;
-      }
-      if (action.when) {
-        const gate = evaluateConditions([action.when], 'AND', source);
-        if (!gate.matched) {
-          actionResults.push({ type: action.type, ok: true, skipped: true });
-          recordRuleAction(action.type, 'skipped');
-          nodeResults.push({
-            id: nodeId,
-            type: 'action',
-            status: 'skipped',
-            actionType: action.type,
-          });
-          await runOutgoing(nodeId, null);
-          return;
-        }
-      }
-      try {
-        await withSpan(
-          `rule.action.${action.type}`,
-          () =>
-            service.executeAction(
-              rule,
-              device,
-              action,
-              triggerType,
-              source,
-              results,
-              logic,
-              vars,
-              node.actionIndex ?? -1,
-            ),
-          { 'rule.id': rule.id, 'action.type': action.type, 'device.id': device.id },
-        );
-        actionResults.push({ type: action.type, ok: true });
-        nodeResults.push({
-          id: nodeId,
-          type: 'action',
-          status: 'executed',
-          actionType: action.type,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const circuitOpen = error instanceof ActionCircuitOpenError;
-        actionResults.push({
-          type: action.type,
-          ok: circuitOpen,
-          skipped: circuitOpen || undefined,
-          error: message,
-        });
-        nodeResults.push({
-          id: nodeId,
-          type: 'action',
-          status: circuitOpen ? 'skipped' : 'failed',
-          actionType: action.type,
-          error: message,
-        });
-        if (!circuitOpen) {
-          log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
-        }
-      }
-      await runOutgoing(nodeId, null);
-    }
-
-    await runNode(dag.triggerId);
-    return { actionResults, nodeResults };
   }
 
   /** 写出执行记录（按规则+设备 5 秒节流） */

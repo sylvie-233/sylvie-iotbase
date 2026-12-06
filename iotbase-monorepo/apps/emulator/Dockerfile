@@ -24,6 +24,7 @@ COPY packages/logger/package.json packages/logger/package.json
 COPY packages/mqtt/package.json packages/mqtt/package.json
 COPY packages/observability/package.json packages/observability/package.json
 COPY packages/queue/package.json packages/queue/package.json
+COPY packages/rule-engine/package.json packages/rule-engine/package.json
 COPY packages/tsconfig/package.json packages/tsconfig/package.json
 COPY packages/tsdb/package.json packages/tsdb/package.json
 COPY packages/types/package.json packages/types/package.json

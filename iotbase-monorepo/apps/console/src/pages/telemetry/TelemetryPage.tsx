@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import {
   Activity,
   BarChart3,
   Download,
+  ExternalLink,
   LineChart as LineChartIcon,
+  RefreshCw,
   Search,
   Table2,
+  X,
 } from 'lucide-react';
 import type {
   DeviceItem,
@@ -39,8 +42,66 @@ type ViewMode = 'chart' | 'table';
 const NUMERIC_TYPES = new Set(['int', 'float', 'double', 'bool']);
 const TABLE_PAGE_SIZE = 50;
 
+const AGGREGATES = [
+  { key: 'avg', label: '平均值' },
+  { key: 'max', label: '最大值' },
+  { key: 'min', label: '最小值' },
+  { key: 'sum', label: '合计' },
+] as const;
+
+type ChartAggregate = (typeof AGGREGATES)[number]['key'];
+
+const INTERVALS = [
+  { key: 'auto', label: '自动' },
+  { key: '1m', label: '1 分钟' },
+  { key: '5m', label: '5 分钟' },
+  { key: '15m', label: '15 分钟' },
+  { key: '1h', label: '1 小时' },
+  { key: '6h', label: '6 小时' },
+  { key: '1d', label: '1 天' },
+] as const;
+
+type IntervalKey = (typeof INTERVALS)[number]['key'];
+
 function isRangeKey(value: string | null): value is RangeKey {
   return RANGES.some((item) => item.key === value);
+}
+
+function isAggregate(value: string | null): value is ChartAggregate {
+  return AGGREGATES.some((item) => item.key === value);
+}
+
+function isInterval(value: string | null): value is IntervalKey {
+  return INTERVALS.some((item) => item.key === value);
+}
+
+/** 自定义区间根据跨度自动选择采样粒度 */
+function autoInterval(spanMs: number): string {
+  if (spanMs <= 2 * 3600_000) return '1m';
+  if (spanMs <= 12 * 3600_000) return '5m';
+  if (spanMs <= 2 * 24 * 3600_000) return '15m';
+  if (spanMs <= 14 * 24 * 3600_000) return '1h';
+  return '1d';
+}
+
+/** datetime-local 需要本地时区的 YYYY-MM-DDTHH:mm */
+function toLocalInput(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+function formatWindow(ms: number): string {
+  return new Date(ms).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 /** 传 ISO8601（UTC），由服务端统一换算到 TDengine 时区，避免窗口整体偏移 */
@@ -66,14 +127,7 @@ interface TelemetryRankingResult {
   items: TelemetryRankingItem[];
 }
 
-const AGGREGATES = [
-  { key: 'avg', label: '平均值' },
-  { key: 'max', label: '最大值' },
-  { key: 'min', label: '最小值' },
-  { key: 'sum', label: '合计' },
-] as const;
-
-type RankingAggregate = (typeof AGGREGATES)[number]['key'];
+type RankingAggregate = ChartAggregate;
 
 const STATUS_DOT: Record<string, string> = {
   online: 'bg-teal-500',
@@ -109,12 +163,18 @@ export function TelemetryPage() {
   const identifier = searchParams.get('identifier') ?? '';
   const keywordParam = searchParams.get('keyword') ?? '';
   const rangeParam = searchParams.get('range');
+  const startParam = searchParams.get('start');
+  const endParam = searchParams.get('end');
+  const aggregateParam = searchParams.get('aggregate');
+  const intervalParamRaw = searchParams.get('interval');
   const branding = useBranding();
   const defaultRange: RangeKey = isRangeKey(branding.telemetryDefaultRange)
     ? branding.telemetryDefaultRange
     : '1h';
   const rangeKey: RangeKey = isRangeKey(rangeParam) ? rangeParam : defaultRange;
   const mode: ViewMode = searchParams.get('mode') === 'table' ? 'table' : 'chart';
+  const aggregate: ChartAggregate = isAggregate(aggregateParam) ? aggregateParam : 'avg';
+  const intervalParam: IntervalKey = isInterval(intervalParamRaw) ? intervalParamRaw : 'auto';
 
   const [searchInput, setSearchInput] = useState(keywordParam);
   useEffect(() => setSearchInput(keywordParam), [keywordParam]);
@@ -150,13 +210,15 @@ export function TelemetryPage() {
     data: devicesData,
     isLoading: devicesLoading,
     error: devicesError,
+    mutate: mutateDevices,
   } = useSWR<Paginated<DeviceItem>>(`/devices?${deviceQuery.toString()}`, fetcher);
   const devices = devicesData?.list ?? [];
 
-  const { data: device, error: deviceError } = useSWR<DeviceItem>(
-    devicePk ? `/devices/${devicePk}` : null,
-    fetcher,
-  );
+  const {
+    data: device,
+    error: deviceError,
+    mutate: mutateDevice,
+  } = useSWR<DeviceItem>(devicePk ? `/devices/${devicePk}` : null, fetcher);
 
   // 产品/关键字筛选后自动选中第一台设备，打开页面即可看到曲线
   useEffect(() => {
@@ -164,10 +226,11 @@ export function TelemetryPage() {
     setParams({ device: String(devices[0]!.id) });
   }, [devicePk, devices, setParams]);
 
-  const { data: model, error: modelError } = useSWR<ThingModel>(
-    device ? `/products/${device.productId}/thing-model` : null,
-    fetcher,
-  );
+  const {
+    data: model,
+    error: modelError,
+    mutate: mutateModel,
+  } = useSWR<ThingModel>(device ? `/products/${device.productId}/thing-model` : null, fetcher);
   const properties = useMemo(() => model?.properties ?? [], [model]);
 
   useEffect(() => {
@@ -181,20 +244,73 @@ export function TelemetryPage() {
   const numeric = selected ? NUMERIC_TYPES.has(selected.dataType) : false;
   const rangeMeta = RANGES.find((item) => item.key === rangeKey) ?? RANGES[0];
 
-  // 曲线窗口随时间滑动，打开页面后新上报的数据也能进入窗口
+  // 曲线窗口随时间滑动，打开页面后新上报的数据也能进入窗口；自定义区间固定不滑动
   const [anchor, setAnchor] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setAnchor(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
 
+  const customStart = startParam ? new Date(startParam).getTime() : Number.NaN;
+  const customEnd = endParam ? new Date(endParam).getTime() : Number.NaN;
+  const custom =
+    Number.isFinite(customStart) && Number.isFinite(customEnd) && customEnd > customStart;
+  const windowStart = custom ? customStart : anchor - rangeMeta.ms;
+  const windowEnd = custom ? customEnd : anchor;
+  const windowLabel = custom
+    ? `${formatWindow(customStart)} ~ ${formatWindow(customEnd)}`
+    : rangeMeta.label;
+  const resolvedInterval =
+    intervalParam === 'auto'
+      ? custom
+        ? autoInterval(windowEnd - windowStart)
+        : rangeMeta.interval
+      : intervalParam;
+  const aggregateLabel = AGGREGATES.find((item) => item.key === aggregate)?.label ?? '平均值';
+
+  const [customOpen, setCustomOpen] = useState(custom);
+  const [customStartInput, setCustomStartInput] = useState(() =>
+    toLocalInput(custom ? customStart : Date.now() - 3600_000),
+  );
+  const [customEndInput, setCustomEndInput] = useState(() =>
+    toLocalInput(custom ? customEnd : Date.now()),
+  );
+
+  useEffect(() => {
+    if (!custom) return;
+    setCustomOpen(true);
+    setCustomStartInput(toLocalInput(customStart));
+    setCustomEndInput(toLocalInput(customEnd));
+  }, [custom, customStart, customEnd]);
+
+  function openCustomRange(): void {
+    setCustomOpen(true);
+    setCustomStartInput(toLocalInput(windowStart));
+    setCustomEndInput(toLocalInput(windowEnd));
+  }
+
+  function applyCustomRange(): void {
+    const startMs = new Date(customStartInput).getTime();
+    const endMs = new Date(customEndInput).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+      toast('结束时间必须晚于开始时间', 'error');
+      return;
+    }
+    setParams({ start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString() });
+  }
+
+  function clearCustomRange(): void {
+    setCustomOpen(false);
+    setParams({ start: null, end: null });
+  }
+
   const queryParams = new URLSearchParams();
   if (identifier) queryParams.set('identifier', identifier);
-  queryParams.set('startTime', toIsoDateTime(anchor - rangeMeta.ms));
-  queryParams.set('endTime', toIsoDateTime(anchor));
+  queryParams.set('startTime', toIsoDateTime(windowStart));
+  queryParams.set('endTime', toIsoDateTime(windowEnd));
   if (mode === 'chart' && numeric) {
-    queryParams.set('interval', rangeMeta.interval);
-    queryParams.set('aggregate', 'avg');
+    queryParams.set('interval', resolvedInterval);
+    queryParams.set('aggregate', aggregate);
   }
 
   const seriesKey =
@@ -208,7 +324,7 @@ export function TelemetryPage() {
     error: seriesError,
     mutate: mutateSeries,
   } = useSWR<TelemetrySeries>(seriesKey, fetcher, {
-    refreshInterval: mode === 'chart' ? 60_000 : 0,
+    refreshInterval: mode === 'chart' && !custom ? 60_000 : 0,
     revalidateOnFocus: false,
   });
 
@@ -240,8 +356,8 @@ export function TelemetryPage() {
           productId: String(device.productId),
           identifier,
           aggregate: rankingAggregate,
-          startTime: toIsoDateTime(anchor - rangeMeta.ms),
-          endTime: toIsoDateTime(anchor),
+          startTime: toIsoDateTime(windowStart),
+          endTime: toIsoDateTime(windowEnd),
           limit: '10',
         }).toString()}`
       : null;
@@ -249,7 +365,10 @@ export function TelemetryPage() {
     data: ranking,
     isLoading: rankingLoading,
     error: rankingError,
-  } = useSWR<TelemetryRankingResult>(rankingKey, fetcher, { refreshInterval: 60_000 });
+    mutate: mutateRanking,
+  } = useSWR<TelemetryRankingResult>(rankingKey, fetcher, {
+    refreshInterval: custom ? 0 : 60_000,
+  });
 
   const [compareIds, setCompareIds] = useState<number[]>([]);
   useEffect(() => {
@@ -272,24 +391,26 @@ export function TelemetryPage() {
           'compare',
           compareIds.join(','),
           identifier,
-          String(anchor - rangeMeta.ms),
-          String(anchor),
-          rangeMeta.interval,
+          String(windowStart),
+          String(windowEnd),
+          resolvedInterval,
+          aggregate,
         ] as const)
       : null;
   const {
     data: compareSeries,
     isLoading: compareLoading,
     error: compareError,
+    mutate: mutateCompare,
   } = useSWR<TelemetrySeries[]>(
     compareKey,
-    async ([, ids, ident, startMs, endMs, interval]) => {
+    async ([, ids, ident, startMs, endMs, interval, agg]) => {
       const params = new URLSearchParams({
         identifier: String(ident),
         startTime: toIsoDateTime(Number(startMs)),
         endTime: toIsoDateTime(Number(endMs)),
         interval: String(interval),
-        aggregate: 'avg',
+        aggregate: String(agg),
       });
       return Promise.all(
         String(ids)
@@ -298,15 +419,16 @@ export function TelemetryPage() {
           .map((id) => fetcher<TelemetrySeries>(`/devices/${id}/telemetry?${params.toString()}`)),
       );
     },
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, refreshInterval: custom ? 0 : 60_000 },
   );
 
   const deviceNameMap = useMemo(() => {
     const map = new Map<number, string>();
+    for (const item of devices) map.set(item.id, item.deviceName);
     for (const item of ranking?.items ?? []) map.set(item.devicePk, item.deviceName);
     if (device) map.set(device.id, device.deviceName);
     return map;
-  }, [ranking, device]);
+  }, [devices, ranking, device]);
 
   const compareLines = useMemo<TelemetryLine[]>(
     () =>
@@ -320,12 +442,34 @@ export function TelemetryPage() {
   const [tablePage, setTablePage] = useState(1);
   useEffect(() => {
     setTablePage(1);
-  }, [devicePk, identifier, rangeKey, mode]);
+  }, [devicePk, identifier, rangeKey, startParam, endParam, mode]);
 
   const tableRows = useMemo(() => {
     const start = (tablePage - 1) * TABLE_PAGE_SIZE;
     return points.slice(start, start + TABLE_PAGE_SIZE);
   }, [points, tablePage]);
+
+  const [refreshing, setRefreshing] = useState(false);
+  async function refreshAll(): Promise<void> {
+    setRefreshing(true);
+    try {
+      await Promise.allSettled([
+        mutateDevices(),
+        mutateDevice(),
+        mutateModel(),
+        mutateSeries(),
+        mutateRanking(),
+        mutateCompare(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  const comparableDevices = useMemo(
+    () => devices.filter((item) => item.productId === device?.productId),
+    [devices, device?.productId],
+  );
 
   const [exporting, setExporting] = useState(false);
   async function handleExport(): Promise<void> {
@@ -365,15 +509,32 @@ export function TelemetryPage() {
             跨产品与设备浏览 TDengine 遥测，支持区间聚合曲线、原始数据表格与 CSV 导出。
           </p>
         </div>
-        <button
-          className="btn btn-ghost"
-          onClick={() => void handleExport()}
-          disabled={!device || !identifier || exporting}
-          title="导出当前区间原始遥测（CSV，最多 5000 条）"
-        >
-          <Download size={14} />
-          {exporting ? '导出中…' : '导出 CSV'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            className="btn btn-ghost"
+            onClick={() => void refreshAll()}
+            disabled={refreshing}
+            title="刷新设备、物模型与时序数据"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
+            {refreshing ? '刷新中…' : '刷新'}
+          </button>
+          {device && (
+            <Link to={`/devices/${device.id}?tab=telemetry`} className="btn btn-ghost">
+              设备详情
+              <ExternalLink size={13} className="text-slate-400" />
+            </Link>
+          )}
+          <button
+            className="btn btn-ghost"
+            onClick={() => void handleExport()}
+            disabled={!device || !identifier || exporting}
+            title="导出当前区间原始遥测（CSV，最多 5000 条）"
+          >
+            <Download size={14} />
+            {exporting ? '导出中…' : '导出 CSV'}
+          </button>
+        </div>
       </div>
 
       <div className="panel">
@@ -455,24 +616,69 @@ export function TelemetryPage() {
             ))}
           </select>
 
+          {numeric && mode === 'chart' && (
+            <>
+              <select
+                className="input h-8 w-[100px]"
+                value={aggregate}
+                onChange={(event) =>
+                  setParams({ aggregate: event.target.value === 'avg' ? null : event.target.value })
+                }
+                aria-label="聚合方式"
+              >
+                {AGGREGATES.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="input h-8 w-[130px]"
+                value={intervalParam}
+                onChange={(event) =>
+                  setParams({ interval: event.target.value === 'auto' ? null : event.target.value })
+                }
+                aria-label="采样粒度"
+              >
+                {INTERVALS.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.key === 'auto' ? `自动（${resolvedInterval}）` : item.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
           <div className="flex items-center gap-1">
             {RANGES.map((item) => (
               <button
                 key={item.key}
                 className={clsx(
                   'rounded-xs border px-2 py-1 text-[11px] transition-colors',
-                  rangeKey === item.key
+                  !custom && rangeKey === item.key
                     ? 'border-teal-500 bg-teal-50 text-teal-700'
                     : 'border-mist-200 text-slate-600 hover:border-mist-300',
                 )}
                 onClick={() => {
-                  setParams({ range: item.key });
+                  setCustomOpen(false);
+                  setParams({ range: item.key, start: null, end: null });
                   setAnchor(Date.now());
                 }}
               >
                 {item.label}
               </button>
             ))}
+            <button
+              className={clsx(
+                'rounded-xs border px-2 py-1 text-[11px] transition-colors',
+                custom || customOpen
+                  ? 'border-teal-500 bg-teal-50 text-teal-700'
+                  : 'border-mist-200 text-slate-600 hover:border-mist-300',
+              )}
+              onClick={openCustomRange}
+            >
+              自定义
+            </button>
           </div>
 
           <div className="ml-auto flex items-center gap-1 rounded-xs border border-mist-200 p-0.5">
@@ -499,6 +705,42 @@ export function TelemetryPage() {
           </div>
         </div>
 
+        {customOpen && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-mist-200 bg-mist-50/40 px-4 py-2">
+            <span className="text-[11px] text-slate-500">自定义区间</span>
+            <input
+              type="datetime-local"
+              className="input h-8 w-[190px] text-[12px]"
+              value={customStartInput}
+              onChange={(event) => setCustomStartInput(event.target.value)}
+              aria-label="开始时间"
+            />
+            <span className="text-[11px] text-slate-400">至</span>
+            <input
+              type="datetime-local"
+              className="input h-8 w-[190px] text-[12px]"
+              value={customEndInput}
+              onChange={(event) => setCustomEndInput(event.target.value)}
+              aria-label="结束时间"
+            />
+            <button className="btn btn-primary h-8" onClick={applyCustomRange}>
+              应用
+            </button>
+            {custom && (
+              <button className="btn btn-ghost h-8" onClick={clearCustomRange}>
+                清除
+              </button>
+            )}
+            <button
+              className="ml-auto rounded-xs p-1 text-slate-400 hover:bg-mist-100 hover:text-ink-900"
+              onClick={() => setCustomOpen(false)}
+              aria-label="收起自定义区间"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {deviceTruncated && (
           <div className="border-b border-mist-100 bg-mist-50/60 px-4 py-2 text-[11px] text-slate-500">
             共 {totalDevices} 台设备，列表仅加载前 {devices.length} 台，可使用关键字缩小范围。
@@ -514,7 +756,7 @@ export function TelemetryPage() {
                   ? `设备详情加载失败：${deviceError.message}`
                   : `物模型加载失败：${modelError?.message}`}
             </span>
-            <button className="btn btn-ghost h-7" onClick={() => void mutateSeries()}>
+            <button className="btn btn-ghost h-7" onClick={() => void refreshAll()}>
               重试
             </button>
           </div>
@@ -533,7 +775,9 @@ export function TelemetryPage() {
                 <StatCard
                   label="数据点"
                   value={String(stats.count)}
-                  hint={`${rangeMeta.label} · ${mode === 'chart' ? `按 ${rangeMeta.interval} 聚合` : '原始点'}`}
+                  hint={`${windowLabel} · ${
+                    mode === 'chart' ? `${aggregateLabel} / ${resolvedInterval}` : '原始点'
+                  }`}
                 />
                 <StatCard
                   label="最新值"
@@ -650,7 +894,7 @@ export function TelemetryPage() {
             <div>
               <div className="panel-title">同产品设备排行</div>
               <div className="mt-0.5 text-[11px] text-slate-400">
-                {selected?.name} · {rangeMeta.label} ·{' '}
+                {selected?.name} · {windowLabel} ·{' '}
                 {AGGREGATES.find((item) => item.key === rankingAggregate)?.label}
               </div>
             </div>
@@ -730,21 +974,71 @@ export function TelemetryPage() {
         </div>
       )}
 
-      {compareIds.length > 0 && (
+      {device && identifier && numeric && (
         <div className="panel">
           <div className="panel-head">
             <div>
               <div className="panel-title">多设备对比</div>
               <div className="mt-0.5 text-[11px] text-slate-400">
-                {selected?.name} · 已选 {compareIds.length} 台 · 按 {rangeMeta.interval} 平均聚合
+                {selected?.name} · 已选 {compareIds.length} 台 · {aggregateLabel} /{' '}
+                {resolvedInterval}
               </div>
             </div>
-            <button className="btn btn-ghost h-7" onClick={() => setCompareIds([])}>
-              清空
-            </button>
+            <div className="flex items-center gap-2">
+              {compareIds.length < COMPARE_LIMIT &&
+                comparableDevices.some((item) => !compareIds.includes(item.id)) && (
+                  <select
+                    className="input h-7 w-[160px] text-[12px]"
+                    value=""
+                    onChange={(event) => {
+                      const pk = Number(event.target.value);
+                      if (pk) toggleCompare(pk);
+                    }}
+                    aria-label="添加对比设备"
+                  >
+                    <option value="">+ 添加设备</option>
+                    {comparableDevices
+                      .filter((item) => !compareIds.includes(item.id))
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.deviceName}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              {compareIds.length > 0 && (
+                <button className="btn btn-ghost h-7" onClick={() => setCompareIds([])}>
+                  清空
+                </button>
+              )}
+            </div>
           </div>
+          {compareIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-mist-100 px-4 py-2">
+              {compareIds.map((pk) => (
+                <span
+                  key={pk}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-mist-200 bg-mist-50 px-2 py-0.5 text-[11px] text-slate-600"
+                >
+                  {deviceNameMap.get(pk) ?? `设备 #${pk}`}
+                  <button
+                    className="text-slate-400 hover:text-coral-600"
+                    onClick={() => toggleCompare(pk)}
+                    aria-label="移除对比设备"
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <div className="px-4 pb-4 pt-3">
-            {compareError ? (
+            {compareIds.length === 0 ? (
+              <div className="flex h-[160px] flex-col items-center justify-center text-center text-[12px] text-slate-400">
+                <p>从上方「+ 添加设备」或排行中选择设备加入对比</p>
+                <p className="mt-1 text-[11px] text-slate-300">最多同时对比 6 台设备</p>
+              </div>
+            ) : compareError ? (
               <div className="py-8 text-center text-[12px] text-coral-600">
                 对比数据加载失败：{compareError.message}
               </div>
@@ -770,9 +1064,9 @@ export function TelemetryPage() {
       <div className="flex items-start gap-2 rounded-xs border border-mist-200 bg-white px-4 py-3 text-[11.5px] text-slate-500">
         <BarChart3 size={14} className="mt-0.5 shrink-0 text-slate-400" />
         <p className="leading-relaxed">
-          曲线按所选区间自动降采样（平均值），原始数据最多返回 2000 条，CSV 导出最多 5000
-          条；数据保留时长由 TDengine 保留策略控制。排行与对比最多展示 10
-          台设备的聚合结果，可同时对比 6 台。
+          曲线按所选聚合方式与采样粒度降采样，支持 1 小时到 7 天的预设区间或自定义起止时间；
+          原始数据最多返回 2000 条，CSV 导出最多 5000 条。数据保留时长由 TDengine
+          保留策略控制。排行与对比最多展示 10 台设备的聚合结果，可同时对比 6 台。
         </p>
       </div>
     </div>

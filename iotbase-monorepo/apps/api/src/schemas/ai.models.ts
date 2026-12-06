@@ -24,6 +24,7 @@ export const aiAgentSchema = z.object({
   modelId: z.number(),
   modelName: z.string().nullable(),
   toolKeys: z.array(z.string()),
+  skillIds: z.array(z.number()),
   mcpServerIds: z.array(z.number()),
   knowledgeBaseId: z.number().nullable(),
   knowledgeBaseName: z.string().nullable(),
@@ -149,5 +150,28 @@ export const aiAuditSchema = z.object({
   status: z.string(),
   error: z.string().nullable(),
   durationMs: z.number().nullable(),
+  createdAt: z.string(),
+});
+
+export const aiSkillSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  category: z.string().nullable(),
+  description: z.string().nullable(),
+  prompt: z.string(),
+  toolKeys: z.array(z.string()),
+  enabled: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const aiApiKeySchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  keyPrefix: z.string(),
+  scopes: z.array(z.string()),
+  enabled: z.boolean(),
+  expiresAt: z.string().nullable(),
+  lastUsedAt: z.string().nullable(),
   createdAt: z.string(),
 });

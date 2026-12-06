@@ -41,6 +41,7 @@ import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
 import { aiAgentService } from './ai-agent.service.js';
 import { aiKnowledgeService } from './ai-knowledge.service.js';
+import { aiSkillService } from './ai-skill.service.js';
 import { aiMcpService } from './ai-mcp.service.js';
 import { aiModelService } from './ai-model.service.js';
 import {
@@ -220,6 +221,7 @@ function virtualAgent(modelId: number): AiAgentItem {
     toolKeys: listBuiltinTools()
       .filter((tool) => tool.risk === 'read')
       .map((tool) => tool.key),
+    skillIds: [],
     mcpServerIds: [],
     knowledgeBaseId: null,
     knowledgeBaseName: null,
@@ -341,7 +343,9 @@ class AiChatService {
   ): Promise<ChatContext> {
     const { agent } = await this.resolveAgent(conversation);
     const model = await aiModelService.resolve(agent.modelId || null);
-    const toolKeys = agent.toolKeys.length > 0 ? agent.toolKeys : [];
+    const skills = await aiSkillService.getMany(agent.skillIds);
+    const skillToolKeys = skills.flatMap((skill) => skill.toolKeys);
+    const toolKeys = [...new Set([...agent.toolKeys, ...skillToolKeys])];
     const tools: ToolDefinition[] = [];
     const toolRisks = new Map<string, AiRiskLevel>();
     for (const key of toolKeys) {
@@ -404,7 +408,13 @@ class AiChatService {
             .map((item, index) => `[${index + 1}] ${item.title}\n${item.content}`)
             .join('\n\n')}`
         : '';
-    const systemPrompt = `${agent.systemPrompt}
+    const skillPrompt =
+      skills.length > 0
+        ? `\n\n启用的 Skill：\n${skills
+            .map((skill) => `【${skill.name}】${skill.prompt}`)
+            .join('\n')}`
+        : '';
+    const systemPrompt = `${agent.systemPrompt}${skillPrompt}
 
 当前时间：${nowDateTime()}（北京时间）
 你可以调用提供的工具完成查询或操作。仅调用必要的工具；工具返回错误时如实说明。

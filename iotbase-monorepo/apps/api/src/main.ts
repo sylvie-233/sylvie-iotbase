@@ -33,6 +33,7 @@ import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSceneRoutes } from './routes/scene.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
 import { alarmService } from './services/alarm.service.js';
+import { aiMcpServerService } from './services/ai-mcp-server.service.js';
 import { aiMcpService } from './services/ai-mcp.service.js';
 import { mqBridgeService } from './services/mq-bridge.service.js';
 import { otaService } from './services/ota.service.js';

@@ -11,6 +11,7 @@ import {
 } from '../sql/ai.sql.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 import { aiKnowledgeService } from './ai-knowledge.service.js';
+import { aiSkillService } from './ai-skill.service.js';
 import { aiModelService } from './ai-model.service.js';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -34,6 +35,7 @@ function toItem(row: AiAgentRow): AiAgentItem {
     modelId: row.model_id,
     modelName: row.model_name ?? null,
     toolKeys: parseJson<string[]>(row.tool_keys, []),
+    skillIds: parseJson<number[]>(row.skill_ids, []),
     mcpServerIds: parseJson<number[]>(row.mcp_server_ids, []),
     knowledgeBaseId: row.knowledge_base_id,
     knowledgeBaseName: row.knowledge_base_name ?? null,
@@ -64,6 +66,8 @@ class AiAgentService {
     if (!name) throw badRequest('请输入 Agent 名称');
     await aiModelService.get(input.modelId);
     if (input.knowledgeBaseId) await aiKnowledgeService.get(input.knowledgeBaseId);
+    if (input.skillIds?.length)
+      await Promise.all(input.skillIds.map((id) => aiSkillService.get(id)));
     const at = nowDateTime();
     const fragment = sqlInsertAiAgent({
       name,
@@ -73,6 +77,7 @@ class AiAgentService {
         '你是 IoTBase 物联网平台助手，帮助用户查询设备、遥测、告警并执行授权操作。回答简洁准确。',
       modelId: input.modelId,
       toolKeys: input.toolKeys ?? [],
+      skillIds: input.skillIds ?? [],
       mcpServerIds: input.mcpServerIds ?? [],
       knowledgeBaseId: input.knowledgeBaseId ?? null,
       enabled: input.enabled === false ? 0 : 1,
@@ -92,6 +97,8 @@ class AiAgentService {
     await this.get(id);
     if (input.modelId) await aiModelService.get(input.modelId);
     if (input.knowledgeBaseId) await aiKnowledgeService.get(input.knowledgeBaseId);
+    if (input.skillIds?.length)
+      await Promise.all(input.skillIds.map((id) => aiSkillService.get(id)));
     const fragment = sqlUpdateAiAgent(
       id,
       {
@@ -100,6 +107,7 @@ class AiAgentService {
         systemPrompt: input.systemPrompt?.trim(),
         modelId: input.modelId,
         toolKeys: input.toolKeys,
+        skillIds: input.skillIds,
         mcpServerIds: input.mcpServerIds,
         knowledgeBaseId: input.knowledgeBaseId,
         enabled: input.enabled === undefined ? undefined : input.enabled ? 1 : 0,

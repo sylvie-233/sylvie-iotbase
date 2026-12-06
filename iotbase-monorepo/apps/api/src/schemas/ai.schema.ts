@@ -29,6 +29,7 @@ export const aiAgentInputSchema = z.object({
   systemPrompt: z.string().max(8000).optional(),
   modelId: z.number().int().positive(),
   toolKeys: z.array(z.string().max(64)).max(100).optional(),
+  skillIds: z.array(z.number().int().positive()).max(20).optional(),
   mcpServerIds: z.array(z.number().int().positive()).max(20).optional(),
   knowledgeBaseId: z.number().int().positive().nullish(),
   enabled: z.boolean().optional(),
@@ -78,4 +79,21 @@ export const aiApprovalDecisionSchema = z.object({
 export const aiAuditQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional(),
   pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+export const aiSkillInputSchema = z.object({
+  name: z.string().min(1, '请输入 Skill 名称').max(64),
+  category: z.string().max(64).nullish(),
+  description: z.string().max(255).nullish(),
+  prompt: z.string().min(1, '请输入 Skill 提示词').max(8000),
+  toolKeys: z.array(z.string().max(64)).max(50).optional(),
+  enabled: z.boolean().optional(),
+});
+
+export const aiSkillUpdateSchema = aiSkillInputSchema.partial();
+
+export const aiApiKeyInputSchema = z.object({
+  name: z.string().min(1, '请输入 API Key 名称').max(64),
+  scopes: z.array(z.string().max(64)).max(50).optional(),
+  expiresInDays: z.number().int().min(0).max(365).optional(),
 });

@@ -30,6 +30,27 @@ export interface AiModelInput {
   isDefault?: boolean;
 }
 
+export interface AiSkillItem {
+  id: number;
+  name: string;
+  category: string | null;
+  description: string | null;
+  prompt: string;
+  toolKeys: string[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiSkillInput {
+  name: string;
+  category?: string | null;
+  description?: string | null;
+  prompt: string;
+  toolKeys?: string[];
+  enabled?: boolean;
+}
+
 export interface AiAgentItem {
   id: number;
   name: string;
@@ -38,6 +59,7 @@ export interface AiAgentItem {
   modelId: number;
   modelName: string | null;
   toolKeys: string[];
+  skillIds: number[];
   mcpServerIds: number[];
   knowledgeBaseId: number | null;
   knowledgeBaseName: string | null;
@@ -52,6 +74,7 @@ export interface AiAgentInput {
   systemPrompt?: string;
   modelId: number;
   toolKeys?: string[];
+  skillIds?: number[];
   mcpServerIds?: number[];
   knowledgeBaseId?: number | null;
   enabled?: boolean;
@@ -102,6 +125,23 @@ export interface AiMcpServerInput {
   apiKey?: string;
   headers?: Record<string, string>;
   enabled?: boolean;
+}
+
+export interface AiApiKeyItem {
+  id: number;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  enabled: boolean;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+export interface AiApiKeyCreateInput {
+  name: string;
+  scopes?: string[];
+  expiresInDays?: number;
 }
 
 export interface AiMcpToolInfo {

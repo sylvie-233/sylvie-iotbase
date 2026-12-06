@@ -15,6 +15,7 @@ const PUBLIC_PATHS = new Set([
   '/api/system/branding',
   '/api/metrics',
   '/api/observability/alerts',
+  '/api/mcp',
 ]);
 
 /** 固件下载使用签名 URL（设备无法携带 JWT），仅允许 GET */

@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/auth.js';
 import {
   aiAgentInputSchema,
   aiAgentUpdateSchema,
+  aiApiKeyInputSchema,
   aiApprovalDecisionSchema,
   aiAuditQuerySchema,
   aiChatInputSchema,
@@ -18,11 +19,15 @@ import {
   aiMcpServerUpdateSchema,
   aiModelInputSchema,
   aiModelUpdateSchema,
+  aiSkillInputSchema,
+  aiSkillUpdateSchema,
 } from '../schemas/ai.schema.js';
 import {
   aiAgentSchema,
+  aiApiKeySchema,
   aiApprovalSchema,
   aiAuditSchema,
+  aiSkillSchema,
   aiChatResultSchema,
   aiCitationSchema,
   aiConversationSchema,
@@ -36,10 +41,13 @@ import {
 } from '../schemas/ai.models.js';
 import { paginatedSchema } from '../schemas/models.js';
 import { aiAgentService } from '../services/ai-agent.service.js';
+import { aiApiKeyService } from '../services/ai-api-key.service.js';
 import { aiChatService } from '../services/ai-chat.service.js';
 import { aiKnowledgeService } from '../services/ai-knowledge.service.js';
+import { aiMcpServerService } from '../services/ai-mcp-server.service.js';
 import { aiMcpService } from '../services/ai-mcp.service.js';
 import { aiModelService } from '../services/ai-model.service.js';
+import { aiSkillService } from '../services/ai-skill.service.js';
 import { listBuiltinTools } from '../services/ai-tool.service.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
 
@@ -613,6 +621,138 @@ const auditRoute = createRoute({
   },
 });
 
+const listSkillsRoute = createRoute({
+  method: 'get',
+  path: '/api/ai/skills',
+  tags: ['AI'],
+  summary: 'Skill 列表',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_VIEW)] as const,
+  responses: {
+    200: {
+      description: 'Skill 列表',
+      content: { 'application/json': { schema: apiResponseSchema(z.array(aiSkillSchema)) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const createSkillRoute = createRoute({
+  method: 'post',
+  path: '/api/ai/skills',
+  tags: ['AI'],
+  summary: '创建 Skill（提示词 + 工具集）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_MANAGE)] as const,
+  request: {
+    body: { content: { 'application/json': { schema: aiSkillInputSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '创建后的 Skill',
+      content: { 'application/json': { schema: apiResponseSchema(aiSkillSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const updateSkillRoute = createRoute({
+  method: 'put',
+  path: '/api/ai/skills/{id}',
+  tags: ['AI'],
+  summary: '更新 Skill',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_MANAGE)] as const,
+  request: {
+    params: aiIdParamSchema,
+    body: { content: { 'application/json': { schema: aiSkillUpdateSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '更新后的 Skill',
+      content: { 'application/json': { schema: apiResponseSchema(aiSkillSchema) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const deleteSkillRoute = createRoute({
+  method: 'delete',
+  path: '/api/ai/skills/{id}',
+  tags: ['AI'],
+  summary: '删除 Skill',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_MANAGE)] as const,
+  request: { params: aiIdParamSchema },
+  responses: {
+    200: {
+      description: '删除成功',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.object({ id: z.number() })) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const listApiKeysRoute = createRoute({
+  method: 'get',
+  path: '/api/ai/api-keys',
+  tags: ['AI'],
+  summary: '开放 MCP API Key 列表',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_MANAGE)] as const,
+  responses: {
+    200: {
+      description: 'API Key 列表',
+      content: { 'application/json': { schema: apiResponseSchema(z.array(aiApiKeySchema)) } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const createApiKeyRoute = createRoute({
+  method: 'post',
+  path: '/api/ai/api-keys',
+  tags: ['AI'],
+  summary: '创建开放 MCP API Key（仅创建时返回明文）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_MANAGE)] as const,
+  request: {
+    body: { content: { 'application/json': { schema: aiApiKeyInputSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: '创建结果（含一次性明文 Key）',
+      content: {
+        'application/json': {
+          schema: apiResponseSchema(z.object({ item: aiApiKeySchema, key: z.string() })),
+        },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const deleteApiKeyRoute = createRoute({
+  method: 'delete',
+  path: '/api/ai/api-keys/{id}',
+  tags: ['AI'],
+  summary: '撤销 MCP API Key',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.AI_MANAGE)] as const,
+  request: { params: aiIdParamSchema },
+  responses: {
+    200: {
+      description: '撤销成功',
+      content: {
+        'application/json': { schema: apiResponseSchema(z.object({ id: z.number() })) },
+      },
+    },
+    ...ErrorResponses,
+  },
+});
+
 export function registerAiRoutes(app: App): void {
   app.openapi(providersRoute, async (c) => {
     return c.json(
@@ -808,5 +948,55 @@ export function registerAiRoutes(app: App): void {
   });
   app.openapi(auditRoute, async (c) => {
     return c.json(okBody(await aiChatService.listAudit(c.req.valid('query'))), 200);
+  });
+
+  app.openapi(listSkillsRoute, async (c) => c.json(okBody(await aiSkillService.list()), 200));
+  app.openapi(createSkillRoute, async (c) => {
+    const operator = c.get('user');
+    return c.json(
+      okBody(await aiSkillService.create(c.req.valid('json'), operator.id), 'Skill 已创建'),
+      200,
+    );
+  });
+  app.openapi(updateSkillRoute, async (c) => {
+    return c.json(
+      okBody(
+        await aiSkillService.update(Number(c.req.valid('param').id), c.req.valid('json')),
+        'Skill 已更新',
+      ),
+      200,
+    );
+  });
+  app.openapi(deleteSkillRoute, async (c) => {
+    const id = Number(c.req.valid('param').id);
+    await aiSkillService.remove(id);
+    return c.json(okBody({ id }, 'Skill 已删除'), 200);
+  });
+
+  app.openapi(listApiKeysRoute, async (c) => c.json(okBody(await aiApiKeyService.list()), 200));
+  app.openapi(createApiKeyRoute, async (c) => {
+    const operator = c.get('user');
+    return c.json(
+      okBody(await aiApiKeyService.create(c.req.valid('json'), operator.id), 'API Key 已创建'),
+      200,
+    );
+  });
+  app.openapi(deleteApiKeyRoute, async (c) => {
+    const id = Number(c.req.valid('param').id);
+    await aiApiKeyService.remove(id);
+    return c.json(okBody({ id }, 'API Key 已撤销'), 200);
+  });
+
+  // 对外 MCP Streamable HTTP 服务：使用 API Key，而不是控制台 JWT
+  app.all('/api/mcp', async (c) => {
+    const authorization = c.req.header('authorization') ?? '';
+    const key = authorization.toLowerCase().startsWith('bearer ')
+      ? authorization.slice(7).trim()
+      : (c.req.header('x-api-key') ?? '').trim();
+    const auth = await aiApiKeyService.authenticate(key);
+    if (!auth) {
+      return c.json({ code: 4010, message: 'API Key 无效或已过期', data: null }, 401);
+    }
+    return aiMcpServerService.handleRequest(c.req.raw, auth);
   });
 }

@@ -124,6 +124,7 @@ export interface AiAgentRow {
   model_id: number;
   model_name?: string | null;
   tool_keys: unknown;
+  skill_ids: unknown;
   mcp_server_ids: unknown;
   knowledge_base_id: number | null;
   knowledge_base_name?: string | null;
@@ -160,6 +161,7 @@ export function sqlInsertAiAgent(input: {
   systemPrompt: string;
   modelId: number;
   toolKeys: string[];
+  skillIds: number[];
   mcpServerIds: number[];
   knowledgeBaseId: number | null;
   enabled: number;
@@ -168,15 +170,16 @@ export function sqlInsertAiAgent(input: {
 }): SqlFragment {
   return {
     sql: `INSERT INTO iot_ai_agent
-            (name, description, system_prompt, model_id, tool_keys, mcp_server_ids,
+            (name, description, system_prompt, model_id, tool_keys, skill_ids, mcp_server_ids,
              knowledge_base_id, enabled, created_by, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     params: [
       input.name,
       input.description,
       input.systemPrompt,
       input.modelId,
       JSON.stringify(input.toolKeys),
+      JSON.stringify(input.skillIds),
       JSON.stringify(input.mcpServerIds),
       input.knowledgeBaseId,
       input.enabled,
@@ -195,6 +198,7 @@ export function sqlUpdateAiAgent(
     systemPrompt?: string;
     modelId?: number;
     toolKeys?: string[];
+    skillIds?: number[];
     mcpServerIds?: number[];
     knowledgeBaseId?: number | null;
     enabled?: number;
@@ -220,6 +224,10 @@ export function sqlUpdateAiAgent(
   if (input.toolKeys !== undefined) {
     sets.push('tool_keys = ?');
     params.push(JSON.stringify(input.toolKeys));
+  }
+  if (input.skillIds !== undefined) {
+    sets.push('skill_ids = ?');
+    params.push(JSON.stringify(input.skillIds));
   }
   if (input.mcpServerIds !== undefined) {
     sets.push('mcp_server_ids = ?');
@@ -718,4 +726,154 @@ export function sqlUpdateMessageToolCalls(id: number, toolCalls: unknown): SqlFr
     sql: 'UPDATE iot_ai_message SET tool_calls = ? WHERE id = ?',
     params: [toolCalls === null ? null : JSON.stringify(toolCalls), id],
   };
+}
+
+export interface AiSkillRow {
+  id: number;
+  name: string;
+  category: string | null;
+  description: string | null;
+  prompt: string;
+  tool_keys: unknown;
+  enabled: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export function sqlSelectAiSkills(): SqlFragment {
+  return { sql: 'SELECT * FROM iot_ai_skill ORDER BY updated_at DESC', params: [] };
+}
+
+export function sqlSelectAiSkillById(id: number): SqlFragment {
+  return { sql: 'SELECT * FROM iot_ai_skill WHERE id = ? LIMIT 1', params: [id] };
+}
+
+export function sqlInsertAiSkill(input: {
+  name: string;
+  category: string | null;
+  description: string | null;
+  prompt: string;
+  toolKeys: string[];
+  enabled: number;
+  createdBy: number | null;
+  at: string;
+}): SqlFragment {
+  return {
+    sql: `INSERT INTO iot_ai_skill
+            (name, category, description, prompt, tool_keys, enabled, created_by, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    params: [
+      input.name,
+      input.category,
+      input.description,
+      input.prompt,
+      JSON.stringify(input.toolKeys),
+      input.enabled,
+      input.createdBy,
+      input.at,
+      input.at,
+    ],
+  };
+}
+
+export function sqlUpdateAiSkill(
+  id: number,
+  input: {
+    name?: string;
+    category?: string | null;
+    description?: string | null;
+    prompt?: string;
+    toolKeys?: string[];
+    enabled?: number;
+  },
+  at: string,
+): SqlFragment {
+  const sets = ['updated_at = ?'];
+  const params: unknown[] = [at];
+  const mapping: Array<[keyof typeof input, string]> = [
+    ['name', 'name'],
+    ['category', 'category'],
+    ['description', 'description'],
+    ['prompt', 'prompt'],
+    ['enabled', 'enabled'],
+  ];
+  for (const [key, column] of mapping) {
+    if (input[key] !== undefined) {
+      sets.push(`${column} = ?`);
+      params.push(input[key]);
+    }
+  }
+  if (input.toolKeys !== undefined) {
+    sets.push('tool_keys = ?');
+    params.push(JSON.stringify(input.toolKeys));
+  }
+  params.push(id);
+  return { sql: `UPDATE iot_ai_skill SET ${sets.join(', ')} WHERE id = ?`, params };
+}
+
+export function sqlDeleteAiSkill(id: number): SqlFragment {
+  return { sql: 'DELETE FROM iot_ai_skill WHERE id = ?', params: [id] };
+}
+
+export interface AiApiKeyRow {
+  id: number;
+  name: string;
+  key_prefix: string;
+  key_hash: string;
+  scopes: unknown;
+  enabled: number;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_by: number | null;
+  created_at: string;
+}
+
+export function sqlSelectAiApiKeys(): SqlFragment {
+  return {
+    sql: `SELECT id, name, key_prefix, scopes, enabled, expires_at, last_used_at, created_at
+          FROM iot_ai_api_key ORDER BY created_at DESC`,
+    params: [],
+  };
+}
+
+export function sqlInsertAiApiKey(input: {
+  name: string;
+  keyPrefix: string;
+  keyHash: string;
+  scopes: string[];
+  enabled: number;
+  expiresAt: string | null;
+  createdBy: number | null;
+  at: string;
+}): SqlFragment {
+  return {
+    sql: `INSERT INTO iot_ai_api_key
+            (name, key_prefix, key_hash, scopes, enabled, expires_at, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    params: [
+      input.name,
+      input.keyPrefix,
+      input.keyHash,
+      JSON.stringify(input.scopes),
+      input.enabled,
+      input.expiresAt,
+      input.createdBy,
+      input.at,
+    ],
+  };
+}
+
+export function sqlDeleteAiApiKey(id: number): SqlFragment {
+  return { sql: 'DELETE FROM iot_ai_api_key WHERE id = ?', params: [id] };
+}
+
+export function sqlSelectAiApiKeyByHash(hash: string): SqlFragment {
+  return {
+    sql: 'SELECT * FROM iot_ai_api_key WHERE key_hash = ? AND enabled = 1 LIMIT 1',
+    params: [hash],
+  };
+}
+
+export function sqlTouchAiApiKey(id: number, at: string): SqlFragment {
+  return { sql: 'UPDATE iot_ai_api_key SET last_used_at = ? WHERE id = ?', params: [at, id] };
 }

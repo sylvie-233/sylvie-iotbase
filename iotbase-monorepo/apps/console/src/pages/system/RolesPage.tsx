@@ -229,8 +229,11 @@ function RoleFormModal({
 
 export function RolesPage() {
   const canManage = usePermission()('role:manage');
-  const { data: roles, isLoading, mutate } = useSWR<RoleItem[]>('/roles', fetcher);
-  const { data: permissions } = useSWR<PermissionItem[]>('/permissions', fetcher);
+  const { data: roles, isLoading, error, mutate } = useSWR<RoleItem[]>('/roles', fetcher);
+  const { data: permissions, error: permissionsError } = useSWR<PermissionItem[]>(
+    '/permissions',
+    fetcher,
+  );
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RoleItem | null>(null);
@@ -254,7 +257,7 @@ export function RolesPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">角色权限</h1>
           <p className="mt-1 text-[13px] text-slate-600">
@@ -274,6 +277,12 @@ export function RolesPage() {
           </button>
         )}
       </div>
+
+      {permissionsError && (
+        <div className="panel px-4 py-3 text-[12px] text-amber-700">
+          权限点加载失败：{permissionsError.message}，编辑角色时将无法调整权限。
+        </div>
+      )}
 
       <div className="panel">
         <div className="overflow-x-auto">
@@ -296,7 +305,19 @@ export function RolesPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && (roles?.length ?? 0) === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      角色加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && (roles?.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={6}>
                     <EmptyState icon={<ShieldCheck size={16} />} title="暂无角色" />

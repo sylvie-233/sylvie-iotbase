@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { BellRing, Download, Search, X } from 'lucide-react';
@@ -12,17 +12,15 @@ import { toast } from '@/components/ui/Toast';
 
 const PAGE_SIZE = 20;
 
-const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> = {
-  critical: { label: '紧急', tone: 'coral' },
-  major: { label: '重要', tone: 'amber' },
-  minor: { label: '一般', tone: 'blue' },
-  info: { label: '提示', tone: 'slate' },
-};
+const levelMeta: Record<AlarmLevel, { label: string; tone: 'coral' | 'amber' | 'blue' | 'slate' }> =
+  {
+    critical: { label: '紧急', tone: 'coral' },
+    major: { label: '重要', tone: 'amber' },
+    minor: { label: '一般', tone: 'blue' },
+    info: { label: '提示', tone: 'slate' },
+  };
 
-const statusMeta: Record<
-  string,
-  { label: string; tone: 'teal' | 'amber' | 'blue' | 'slate' }
-> = {
+const statusMeta: Record<string, { label: string; tone: 'teal' | 'amber' | 'blue' | 'slate' }> = {
   active: { label: '待处理', tone: 'amber' },
   acknowledged: { label: '已确认', tone: 'blue' },
   cleared: { label: '已清除', tone: 'slate' },
@@ -30,12 +28,14 @@ const statusMeta: Record<
 
 export function AlarmRecordsPage() {
   const canManage = usePermission()('alarm:manage');
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState(searchParams.get('status') ?? '');
-  const [level, setLevel] = useState(searchParams.get('level') ?? '');
-  const [searchInput, setSearchInput] = useState(searchParams.get('keyword') ?? '');
-  const [keyword, setKeyword] = useState(searchParams.get('keyword') ?? '');
+  // 筛选直接由 URL 驱动：大盘 KPI 深链、浏览器前进后退与分享链接都能还原
+  const status = searchParams.get('status') ?? '';
+  const level = searchParams.get('level') ?? '';
+  const keyword = searchParams.get('keyword') ?? '';
+  const [searchInput, setSearchInput] = useState(keyword);
+  useEffect(() => setSearchInput(keyword), [keyword]);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const [actionTarget, setActionTarget] = useState<{
@@ -52,7 +52,7 @@ export function AlarmRecordsPage() {
   if (level) query.set('level', level);
   if (keyword) query.set('keyword', keyword);
 
-  const { data, isLoading, mutate } = useSWR<Paginated<AlarmRecordItem>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<AlarmRecordItem>>(
     `/alarms?${query.toString()}`,
     fetcher,
     { refreshInterval: 60_000 },
@@ -84,21 +84,35 @@ export function AlarmRecordsPage() {
     });
   }
 
-  function submitSearch(event: FormEvent) {
-    event.preventDefault();
+  function updateFilter(key: 'status' | 'level' | 'keyword', value: string): void {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
     setPage(1);
-    setKeyword(searchInput.trim());
     clearSelection();
   }
+
+  function submitSearch(event: FormEvent) {
+    event.preventDefault();
+    updateFilter('keyword', searchInput.trim());
+  }
+
+  // 深链切换筛选条件时收起旧的详情行
+  useEffect(() => {
+    setExpanded(null);
+    setPage(1);
+    clearSelection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams.toString()]);
 
   async function handleAction() {
     if (!actionTarget) return;
     setWorking(true);
     try {
-      await apiRequest(
-        `/alarms/${actionTarget.record.id}/${actionTarget.action}`,
-        { method: 'POST' },
-      );
+      await apiRequest(`/alarms/${actionTarget.record.id}/${actionTarget.action}`, {
+        method: 'POST',
+      });
       toast(actionTarget.action === 'acknowledge' ? '告警已确认' : '告警已清除');
       setActionTarget(null);
       void mutate();
@@ -167,9 +181,11 @@ export function AlarmRecordsPage() {
             <Download size={14} />
             {exporting ? '导出中…' : '导出 CSV'}
           </button>
-          <Link to="/alarms/channels" className="btn btn-ghost">
-            通知渠道
-          </Link>
+          {canManage && (
+            <Link to="/alarms/channels" className="btn btn-ghost">
+              通知渠道
+            </Link>
+          )}
           <Link to="/alarms/rules" className="btn btn-ghost">
             管理告警规则
           </Link>
@@ -222,11 +238,15 @@ export function AlarmRecordsPage() {
           </div>
         </div>
         <div className="mt-4 flex items-end gap-1.5">
-          {(trend.length > 0 ? trend : Array.from({ length: 7 }, (_, index) => ({
-            date: `--${index}`,
-            total: 0,
-          }))).map((point) => {
-            const height = point.total === 0 ? 2 : Math.max(8, Math.round((point.total / trendMax) * 100));
+          {(trend.length > 0
+            ? trend
+            : Array.from({ length: 7 }, (_, index) => ({
+                date: `--${index}`,
+                total: 0,
+              }))
+          ).map((point) => {
+            const height =
+              point.total === 0 ? 2 : Math.max(8, Math.round((point.total / trendMax) * 100));
             return (
               <div
                 key={point.date}
@@ -264,6 +284,7 @@ export function AlarmRecordsPage() {
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="搜索内容 / 设备名称 / DeviceId"
+                aria-label="搜索告警"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -273,11 +294,8 @@ export function AlarmRecordsPage() {
           <select
             className="input h-8 w-[120px]"
             value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
-              setPage(1);
-              clearSelection();
-            }}
+            onChange={(event) => updateFilter('status', event.target.value)}
+            aria-label="筛选告警状态"
           >
             <option value="">全部状态</option>
             <option value="active">待处理</option>
@@ -287,11 +305,8 @@ export function AlarmRecordsPage() {
           <select
             className="input h-8 w-[120px]"
             value={level}
-            onChange={(event) => {
-              setLevel(event.target.value);
-              setPage(1);
-              clearSelection();
-            }}
+            onChange={(event) => updateFilter('level', event.target.value)}
+            aria-label="筛选告警级别"
           >
             <option value="">全部级别</option>
             <option value="critical">紧急</option>
@@ -362,7 +377,19 @@ export function AlarmRecordsPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && records.length === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={9}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      告警加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && records.length === 0 && (
                 <tr>
                   <td colSpan={9}>
                     <EmptyState
@@ -379,89 +406,91 @@ export function AlarmRecordsPage() {
                 </tr>
               )}
               {records.map((item) => (
-                <tr key={item.id} className={selected.has(item.id) ? 'bg-teal-50/40' : undefined}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      className="checkbox"
-                      checked={selected.has(item.id)}
-                      onChange={() => toggleOne(item.id)}
-                      aria-label={`选择告警 ${item.content}`}
-                    />
-                  </td>
-                  <td>
-                    <Badge tone={levelMeta[item.level]?.tone ?? 'slate'}>
-                      {levelMeta[item.level]?.label ?? item.level}
-                    </Badge>
-                  </td>
-                  <td className="max-w-[320px]">
-                    <div className="truncate text-[12px] text-ink-900" title={item.content}>
-                      {item.content}
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      {item.ruleType === 'threshold'
-                        ? '阈值'
-                        : item.ruleType === 'event'
-                          ? '事件'
-                          : '离线'}
-                      {item.autoCleared ? ' · 自动恢复' : ''}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="text-[12px] text-ink-900">{item.deviceName}</div>
-                    <div className="font-mono text-[10px] text-slate-400">{item.deviceId}</div>
-                  </td>
-                  <td className="hidden text-[12px] text-slate-600 lg:table-cell">{item.ruleName}</td>
-                  <td>
-                    <Badge tone={statusMeta[item.status]?.tone ?? 'slate'}>
-                      {statusMeta[item.status]?.label ?? item.status}
-                    </Badge>
-                  </td>
-                  <td className="data-num hidden text-[12px] text-slate-600 md:table-cell">{item.count}</td>
-                  <td className="data-num whitespace-nowrap text-[11px] text-slate-600">
-                    {item.lastAt}
-                  </td>
-                  <td>
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        className="rounded-xs px-2 py-1 text-[12px] text-slate-600 hover:bg-mist-50"
-                        onClick={() => setExpanded(expanded === item.id ? null : item.id)}
-                      >
-                        {expanded === item.id ? '收起' : '详情'}
-                      </button>
-                      {canManage && item.status === 'active' && (
+                <Fragment key={item.id}>
+                  <tr className={selected.has(item.id) ? 'bg-teal-50/40' : undefined}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        className="checkbox"
+                        checked={selected.has(item.id)}
+                        onChange={() => toggleOne(item.id)}
+                        aria-label={`选择告警 ${item.content}`}
+                      />
+                    </td>
+                    <td>
+                      <Badge tone={levelMeta[item.level]?.tone ?? 'slate'}>
+                        {levelMeta[item.level]?.label ?? item.level}
+                      </Badge>
+                    </td>
+                    <td className="max-w-[320px]">
+                      <div className="truncate text-[12px] text-ink-900" title={item.content}>
+                        {item.content}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {item.ruleType === 'threshold'
+                          ? '阈值'
+                          : item.ruleType === 'event'
+                            ? '事件'
+                            : '离线'}
+                        {item.autoCleared ? ' · 自动恢复' : ''}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="text-[12px] text-ink-900">{item.deviceName}</div>
+                      <div className="font-mono text-[10px] text-slate-400">{item.deviceId}</div>
+                    </td>
+                    <td className="hidden text-[12px] text-slate-600 lg:table-cell">
+                      {item.ruleName}
+                    </td>
+                    <td>
+                      <Badge tone={statusMeta[item.status]?.tone ?? 'slate'}>
+                        {statusMeta[item.status]?.label ?? item.status}
+                      </Badge>
+                    </td>
+                    <td className="data-num hidden text-[12px] text-slate-600 md:table-cell">
+                      {item.count}
+                    </td>
+                    <td className="data-num whitespace-nowrap text-[11px] text-slate-600">
+                      {item.lastAt}
+                    </td>
+                    <td>
+                      <div className="flex items-center justify-end gap-1">
                         <button
-                          className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
-                          onClick={() => setActionTarget({ record: item, action: 'acknowledge' })}
+                          className="rounded-xs px-2 py-1 text-[12px] text-slate-600 hover:bg-mist-50"
+                          onClick={() => setExpanded(expanded === item.id ? null : item.id)}
                         >
-                          确认
+                          {expanded === item.id ? '收起' : '详情'}
                         </button>
-                      )}
-                      {canManage && item.status !== 'cleared' && (
-                        <button
-                          className="rounded-xs px-2 py-1 text-[12px] text-coral-600 hover:bg-mist-50"
-                          onClick={() => setActionTarget({ record: item, action: 'clear' })}
-                        >
-                          清除
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+                        {canManage && item.status === 'active' && (
+                          <button
+                            className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
+                            onClick={() => setActionTarget({ record: item, action: 'acknowledge' })}
+                          >
+                            确认
+                          </button>
+                        )}
+                        {canManage && item.status !== 'cleared' && (
+                          <button
+                            className="rounded-xs px-2 py-1 text-[12px] text-coral-600 hover:bg-mist-50"
+                            onClick={() => setActionTarget({ record: item, action: 'clear' })}
+                          >
+                            清除
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {expanded === item.id && (
+                    <tr>
+                      <td colSpan={9} className="bg-mist-50">
+                        <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-slate-600">
+                          {JSON.stringify(item, null, 2)}
+                        </pre>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
-              {expanded !== null && (
-                <tr>
-                  <td colSpan={9} className="bg-mist-50">
-                    <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-slate-600">
-                      {JSON.stringify(
-                        records.find((item) => item.id === expanded) ?? {},
-                        null,
-                        2,
-                      )}
-                    </pre>
-                  </td>
-                </tr>
-              )}
             </tbody>
           </table>
         </div>

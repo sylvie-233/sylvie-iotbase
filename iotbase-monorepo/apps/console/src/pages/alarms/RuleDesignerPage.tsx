@@ -243,13 +243,15 @@ export function RuleDesignerPage() {
   const navigate = useNavigate();
   const ruleId = Number(searchParams.get('ruleId')) || null;
 
-  const { data: rulesData, mutate: mutateRules } = useSWR<Paginated<AlarmRuleItem>>(
-    '/alarm-rules?page=1&pageSize=200',
-    fetcher,
-  );
+  const {
+    data: rulesData,
+    error: rulesError,
+    mutate: mutateRules,
+  } = useSWR<Paginated<AlarmRuleItem>>('/alarm-rules?page=1&pageSize=200', fetcher);
   const {
     data: rule,
     isLoading: ruleLoading,
+    error: ruleError,
     mutate: mutateRule,
   } = useSWR<AlarmRuleItem>(ruleId ? `/alarm-rules/${ruleId}` : null, fetcher, {
     revalidateOnFocus: false,
@@ -275,6 +277,8 @@ export function RuleDesignerPage() {
   const [saving, setSaving] = useState(false);
   const [paramsDraft, setParamsDraft] = useState('{}');
   const [transformDraft, setTransformDraft] = useState('{}');
+  const [paramsError, setParamsError] = useState<string | null>(null);
+  const [transformError, setTransformError] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState(false);
   const [testParams, setTestParams] = useState('{\n  \n}');
   const [testResult, setTestResult] = useState<RuleTestResult | null>(null);
@@ -382,9 +386,11 @@ export function RuleDesignerPage() {
     const action = actions[selected.index];
     if (action?.type === 'command') {
       setParamsDraft(JSON.stringify(action.params ?? {}, null, 2));
+      setParamsError(null);
     }
     if (action?.type === 'transform') {
       setTransformDraft(JSON.stringify(action.mapping ?? {}, null, 2));
+      setTransformError(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected.kind, selected.index, selectedAction?.type]);
@@ -652,6 +658,14 @@ export function RuleDesignerPage() {
   async function handleSave(): Promise<void> {
     if (!trigger.name.trim()) {
       toast('请填写规则名称', 'error');
+      return;
+    }
+    if (actions.length === 0) {
+      toast('请至少保留一个动作，否则规则命中后不会执行任何操作', 'error');
+      return;
+    }
+    if (paramsError || transformError) {
+      toast('动作参数 JSON 不合法，请修正后再保存', 'error');
       return;
     }
     if (trigger.ruleType !== 'offline' && !trigger.productId) {
@@ -929,18 +943,45 @@ export function RuleDesignerPage() {
             <Play size={14} />
             调试
           </button>
-          <button className="btn btn-primary" onClick={() => void handleSave()} disabled={saving}>
+          <button
+            className="btn btn-primary"
+            onClick={() => void handleSave()}
+            disabled={saving || Boolean(ruleId && ruleError)}
+            title={ruleError ? '规则加载失败，无法保存' : undefined}
+          >
             <Save size={14} />
             {saving ? '保存中…' : '保存规则'}
           </button>
         </div>
       </div>
 
+      {rulesError && (
+        <div className="panel flex items-center justify-between gap-3 px-4 py-2.5 text-[12px] text-amber-700">
+          <span>规则列表加载失败：{rulesError.message}</span>
+          <button className="btn btn-ghost h-7" onClick={() => void mutateRules()}>
+            重试
+          </button>
+        </div>
+      )}
+      {ruleError && (
+        <div className="panel flex items-center justify-between gap-3 px-4 py-2.5 text-[12px] text-coral-600">
+          <span>规则加载失败：{ruleError.message}</span>
+          <button className="btn btn-ghost h-7" onClick={() => void mutateRule()}>
+            重试
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_380px]">
         <div className="panel flex h-[640px] flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist-200 px-3 py-2">
             <div className="flex items-center gap-2">
-              <button className="btn btn-ghost h-7" onClick={addCondition}>
+              <button
+                className="btn btn-ghost h-7"
+                onClick={addCondition}
+                disabled={trigger.ruleType === 'offline'}
+                title={trigger.ruleType === 'offline' ? '离线规则不使用条件' : undefined}
+              >
                 <CirclePlus size={13} />
                 条件
               </button>
@@ -968,6 +1009,7 @@ export function RuleDesignerPage() {
               <select
                 className="input h-7 w-[92px] text-[11px]"
                 value={trigger.conditionLogic}
+                disabled={trigger.ruleType === 'offline'}
                 onChange={(event) => {
                   setTrigger({
                     ...trigger,
@@ -984,6 +1026,7 @@ export function RuleDesignerPage() {
                   type="checkbox"
                   className="checkbox"
                   checked={useConditionGroup}
+                  disabled={trigger.ruleType === 'offline'}
                   onChange={(event) => {
                     setUseConditionGroup(event.target.checked);
                     setCustomEdges(null);
@@ -1057,7 +1100,21 @@ export function RuleDesignerPage() {
                         ruleType: nextType,
                         eventIdentifier: '',
                       });
-                      if (nextType === 'offline') setConditions([]);
+                      // 条件标识符依附于具体触发语义，切换类型时清空，避免残留失效条件
+                      setConditions(
+                        nextType === 'threshold'
+                          ? [
+                              {
+                                identifier: model?.properties[0]?.identifier ?? '',
+                                operator: '>',
+                                value: 0,
+                              },
+                            ]
+                          : [],
+                      );
+                      setUseConditionGroup(false);
+                      setCustomEdges(null);
+                      setSelectedId('trigger');
                     }}
                   >
                     <option value="threshold">属性触发</option>
@@ -1086,9 +1143,22 @@ export function RuleDesignerPage() {
                 <select
                   className="input"
                   value={trigger.productId}
-                  onChange={(event) =>
-                    setTrigger({ ...trigger, productId: event.target.value, devicePk: '' })
-                  }
+                  onChange={(event) => {
+                    setTrigger({
+                      ...trigger,
+                      productId: event.target.value,
+                      devicePk: '',
+                      eventIdentifier: '',
+                    });
+                    // 条件标识符来自旧产品物模型，换产品后必须重新选择
+                    setConditions(
+                      trigger.ruleType === 'threshold'
+                        ? [{ identifier: '', operator: '>', value: 0 }]
+                        : [],
+                    );
+                    setCustomEdges(null);
+                    setSelectedId('trigger');
+                  }}
                 >
                   <option value="">不限产品</option>
                   {products.map((product) => (
@@ -1590,9 +1660,8 @@ export function RuleDesignerPage() {
                       value={selectedAction.level ?? ''}
                       onChange={(event) =>
                         updateAction(selected.index, {
-                          type: 'alarm',
+                          ...selectedAction,
                           level: (event.target.value || undefined) as AlarmLevel | undefined,
-                          content: selectedAction.content,
                         })
                       }
                     >
@@ -1927,18 +1996,26 @@ export function RuleDesignerPage() {
                       setTransformDraft(event.target.value);
                       try {
                         const parsed = JSON.parse(event.target.value) as Record<string, string>;
-                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                          updateAction(selected.index, {
-                            type: 'transform',
-                            mapping: parsed,
-                          });
+                        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                          throw new Error('必须是 JSON 对象');
                         }
-                      } catch {
-                        // 输入中的 JSON 暂不更新
+                        setTransformError(null);
+                        updateAction(selected.index, {
+                          ...selectedAction,
+                          mapping: parsed,
+                        });
+                      } catch (error) {
+                        setTransformError(
+                          error instanceof Error ? `JSON 不合法：${error.message}` : 'JSON 不合法',
+                        );
                       }
                     }}
+                    aria-invalid={Boolean(transformError)}
                     placeholder='{"label":"{{device.name}}","temp":"{{params.temperature}}"}'
                   />
+                  {transformError && (
+                    <p className="mt-1 text-[11px] text-coral-600">{transformError}</p>
+                  )}
                   <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                     键值将写入本次执行的 vars，后续动作可用 {'{{vars.key}}'} 引用；不执行任意代码。
                   </p>
@@ -1954,10 +2031,8 @@ export function RuleDesignerPage() {
                       value={selectedAction.kind}
                       onChange={(event) =>
                         updateAction(selected.index, {
-                          type: 'command',
+                          ...selectedAction,
                           kind: event.target.value as 'service' | 'property-set',
-                          identifier: selectedAction.identifier,
-                          params: selectedAction.params,
                         })
                       }
                     >
@@ -1990,17 +2065,27 @@ export function RuleDesignerPage() {
                         setParamsDraft(event.target.value);
                         try {
                           const parsed = JSON.parse(event.target.value) as Record<string, unknown>;
-                          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                            updateAction(selected.index, {
-                              ...selectedAction,
-                              params: parsed,
-                            });
+                          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                            throw new Error('必须是 JSON 对象');
                           }
-                        } catch {
-                          // 输入中的 JSON 暂不更新
+                          setParamsError(null);
+                          updateAction(selected.index, {
+                            ...selectedAction,
+                            params: parsed,
+                          });
+                        } catch (error) {
+                          setParamsError(
+                            error instanceof Error
+                              ? `JSON 不合法：${error.message}`
+                              : 'JSON 不合法',
+                          );
                         }
                       }}
+                      aria-invalid={Boolean(paramsError)}
                     />
+                    {paramsError && (
+                      <p className="mt-1 text-[11px] text-coral-600">{paramsError}</p>
+                    )}
                   </div>
                 </>
               )}

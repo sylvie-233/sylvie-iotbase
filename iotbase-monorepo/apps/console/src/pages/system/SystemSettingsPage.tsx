@@ -35,6 +35,7 @@ const GROUP_LABELS: Record<string, string> = {
   device: '设备与消息',
   feature: '功能开关',
   integration: '集成与通知',
+  rate: '限流与熔断',
   advanced: '自定义配置',
 };
 
@@ -169,7 +170,7 @@ function ConfigRow({ item, onSaved }: { item: SystemConfigItem; onSaved: () => v
           />
         ) : item.type === 'json' ? (
           <textarea
-            className="input h-[76px] w-[320px] resize-y py-1.5 font-mono text-[11px]"
+            className="input h-[76px] w-full max-w-[320px] resize-y py-1.5 font-mono text-[11px]"
             value={String(draft)}
             onChange={(event) => setDraft(event.target.value)}
             spellCheck={false}
@@ -178,7 +179,7 @@ function ConfigRow({ item, onSaved }: { item: SystemConfigItem; onSaved: () => v
           <input
             className={clsx(
               'input h-8',
-              item.key === 'alarm.webhook_url' ? 'w-[320px]' : 'w-[240px]',
+              item.key === 'alarm.webhook_url' ? 'w-full max-w-[320px]' : 'w-full max-w-[240px]',
             )}
             value={String(draft)}
             onChange={(event) => setDraft(event.target.value)}

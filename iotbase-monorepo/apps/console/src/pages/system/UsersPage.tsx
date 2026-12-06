@@ -3,7 +3,7 @@ import useSWR from 'swr';
 import { KeyRound, Plus, Search, UserRound } from 'lucide-react';
 import type { Paginated, RoleItem, UserItem } from '@iotbase/types';
 import { apiRequest, ApiError, fetcher } from '@/lib/api';
-import { useAuthStore } from '@/stores/auth';
+import { useAuthStore, type AuthUser } from '@/stores/auth';
 import { usePermission } from '@/components/auth/AuthProvider';
 import { Badge, EmptyState } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
@@ -47,12 +47,14 @@ function UserFormModal({
   open,
   user,
   roles,
+  isSuper,
   onClose,
   onSaved,
 }: {
   open: boolean;
   user: UserItem | null;
   roles: RoleItem[];
+  isSuper: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -87,6 +89,10 @@ function UserFormModal({
     }));
   }
 
+  // 非超管无法分配/移除 admin 角色：编辑已带 admin 的用户时保留原角色，不提交 roleIds
+  const lockedAdminRoles = user?.roles.filter((role) => role.code === 'admin') ?? [];
+  const keepRoles = !isSuper && lockedAdminRoles.length > 0;
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (form.roleIds.length === 0) {
@@ -104,7 +110,7 @@ function UserFormModal({
             email: form.email || null,
             phone: form.phone || null,
             status: form.status,
-            roleIds: form.roleIds,
+            ...(keepRoles ? {} : { roleIds: form.roleIds }),
           },
         });
         toast('用户已更新');
@@ -142,12 +148,7 @@ function UserFormModal({
           <button className="btn btn-ghost" onClick={onClose} disabled={submitting}>
             取消
           </button>
-          <button
-            className="btn btn-primary"
-            form="user-form"
-            type="submit"
-            disabled={submitting}
-          >
+          <button className="btn btn-primary" form="user-form" type="submit" disabled={submitting}>
             {submitting ? '保存中…' : '保存'}
           </button>
         </>
@@ -217,6 +218,17 @@ function UserFormModal({
         <div>
           <label className="label">角色</label>
           <div className="grid grid-cols-2 gap-2">
+            {lockedAdminRoles.map((role) => (
+              <div
+                key={role.id}
+                className="flex items-start gap-2 rounded-xs border border-mist-200 bg-mist-50 px-3 py-2 opacity-80"
+              >
+                <span>
+                  <span className="block text-[12px] font-medium text-ink-900">{role.name}</span>
+                  <span className="block text-[11px] text-slate-400">仅超级管理员可调整该角色</span>
+                </span>
+              </div>
+            ))}
             {roles.map((role) => (
               <label
                 key={role.id}
@@ -230,6 +242,7 @@ function UserFormModal({
                   type="checkbox"
                   className="mt-0.5 accent-teal-600"
                   checked={form.roleIds.includes(role.id)}
+                  disabled={keepRoles}
                   onChange={() => toggleRole(role.id)}
                 />
                 <span>
@@ -238,7 +251,17 @@ function UserFormModal({
                 </span>
               </label>
             ))}
+            {roles.length === 0 && lockedAdminRoles.length === 0 && (
+              <p className="col-span-2 text-[11.5px] text-coral-600">
+                没有可选角色，请先在「角色权限」中创建角色。
+              </p>
+            )}
           </div>
+          {keepRoles && (
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              该用户已有管理员角色，非超级管理员无法调整角色；本次保存会保留原有角色。
+            </p>
+          )}
         </div>
 
         {user && (
@@ -271,6 +294,8 @@ function UserFormModal({
 
 export function UsersPage() {
   const currentUser = useAuthStore((state) => state.user);
+  const setUser = useAuthStore((state) => state.setUser);
+  const isSuper = Boolean(currentUser?.isSuperAdmin);
   const canManage = usePermission()('user:manage');
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
@@ -281,11 +306,21 @@ export function UsersPage() {
   if (keyword) query.set('keyword', keyword);
   if (status) query.set('status', status);
 
-  const { data, isLoading, mutate } = useSWR<Paginated<UserItem>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<UserItem>>(
     `/users?${query.toString()}`,
     fetcher,
   );
-  const { data: roles } = useSWR<RoleItem[]>('/roles', fetcher);
+  const { data: rolesData, error: rolesError } = useSWR<RoleItem[]>('/roles', fetcher);
+  // 非超管不能分配 admin 角色，列表中直接隐藏，避免保存时 403
+  const roles = (rolesData ?? []).filter((role) => isSuper || role.code !== 'admin');
+
+  async function refreshSession(): Promise<void> {
+    try {
+      setUser(await apiRequest<AuthUser>('/auth/me'));
+    } catch {
+      // 会话刷新失败不阻断保存流程
+    }
+  }
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<UserItem | null>(null);
@@ -343,7 +378,7 @@ export function UsersPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">用户管理</h1>
           <p className="mt-1 text-[13px] text-slate-600">
@@ -368,12 +403,16 @@ export function UsersPage() {
         <div className="flex flex-wrap items-center gap-3 border-b border-mist-200 px-4 py-3">
           <form className="flex items-center gap-2" onSubmit={submitSearch}>
             <div className="relative">
-              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search
+                size={14}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+              />
               <input
                 className="input h-8 w-[220px] pl-8"
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="搜索用户名或姓名"
+                aria-label="搜索用户"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -387,6 +426,7 @@ export function UsersPage() {
               setStatus(event.target.value);
               setPage(1);
             }}
+            aria-label="筛选用户状态"
           >
             <option value="">全部状态</option>
             <option value="1">启用</option>
@@ -414,7 +454,19 @@ export function UsersPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && (data?.list.length ?? 0) === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      用户加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && (data?.list.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={6}>
                     <EmptyState
@@ -459,13 +511,11 @@ export function UsersPage() {
                       {item.status === 1 ? '启用' : '停用'}
                     </Badge>
                   </td>
-                  <td className="data-num text-[12px] text-slate-600">
-                    {item.lastLoginAt ?? '—'}
-                  </td>
+                  <td className="data-num text-[12px] text-slate-600">{item.lastLoginAt ?? '—'}</td>
                   <td className="data-num text-[12px] text-slate-600">{item.createdAt}</td>
                   <td>
                     <div className="flex items-center justify-end gap-1">
-                      {canManage && (
+                      {canManage && !(item.isSuperAdmin && !isSuper) && (
                         <>
                           <button
                             className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
@@ -505,20 +555,26 @@ export function UsersPage() {
           </table>
         </div>
 
-        <Pagination
-          page={page}
-          pageSize={PAGE_SIZE}
-          total={data?.total ?? 0}
-          onChange={setPage}
-        />
+        <Pagination page={page} pageSize={PAGE_SIZE} total={data?.total ?? 0} onChange={setPage} />
       </div>
+
+      {rolesError && (
+        <div className="panel px-4 py-3 text-[12px] text-amber-700">
+          角色列表加载失败：{rolesError.message}，新建/编辑用户时将无法分配角色。
+        </div>
+      )}
 
       <UserFormModal
         open={formOpen}
         user={editing}
-        roles={roles ?? []}
+        roles={roles}
+        isSuper={isSuper}
         onClose={() => setFormOpen(false)}
-        onSaved={() => void mutate()}
+        onSaved={() => {
+          const self = editing?.id === currentUser?.id;
+          void mutate();
+          if (self) void refreshSession();
+        }}
       />
 
       <Modal

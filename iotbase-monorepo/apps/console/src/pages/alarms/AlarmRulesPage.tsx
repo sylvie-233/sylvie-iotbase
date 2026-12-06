@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 import { ArrowLeft, BellRing, Plus, Search } from 'lucide-react';
@@ -10,6 +10,8 @@ import type {
   DeviceItem,
   Paginated,
   ProductDetail,
+  RuleAction,
+  RuleCondition,
   RuleDagNodeResult,
   RuleExecutionItem,
   RuleStats,
@@ -134,12 +136,18 @@ function RuleFormModal({
   const [form, setForm] = useState<RuleFormState>(emptyForm);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const initializedKey = useRef<string | null>(null);
 
   const productId = Number(form.productId) || null;
   const needsModel = form.ruleType !== 'offline' && productId !== null;
 
   const { data: devicesData } = useSWR<Paginated<DeviceItem>>(
-    open && productId ? `/devices?productId=${productId}&pageSize=200` : null,
+    // 离线规则允许不选产品，此时加载全部设备，保证「仅指定设备」仍可选
+    open && productId
+      ? `/devices?productId=${productId}&pageSize=200`
+      : open && form.ruleType === 'offline'
+        ? '/devices?pageSize=200'
+        : null,
     fetcher,
   );
   const { data: model } = useSWR<ThingModel>(
@@ -183,7 +191,14 @@ function RuleFormModal({
   }, [model, form.ruleType]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKey.current = null;
+      return;
+    }
+    // 只在本弹窗打开或切换规则时初始化，避免产品列表后台刷新重置正在填写的内容
+    const key = rule ? `rule:${rule.id}` : 'create';
+    if (initializedKey.current === key) return;
+    initializedKey.current = key;
     setError(null);
     setForm(
       rule
@@ -253,7 +268,18 @@ function RuleFormModal({
       return;
     }
 
+    // 表单页不支持编辑 DAG 连线：条件 / 动作变化时显式清除旧 graph，
+    // 否则旧节点索引会指向新数组，导致动作错位或永不执行。
+    const conditionList = conditions as RuleCondition[];
+    const actionList = actions as RuleAction[];
+    const structureChanged =
+      Boolean(rule) &&
+      (JSON.stringify(conditionList) !== JSON.stringify(rule!.conditions) ||
+        JSON.stringify(actionList) !== JSON.stringify(rule!.actions));
+    const clearDag = Boolean(rule?.graph?.dag && structureChanged);
+
     const body = {
+      ...(clearDag ? { graph: null } : {}),
       name: form.name,
       ruleType: form.ruleType,
       level: form.level,
@@ -283,7 +309,7 @@ function RuleFormModal({
     try {
       if (rule) {
         await apiRequest(`/alarm-rules/${rule.id}`, { method: 'PUT', body });
-        toast('规则已更新');
+        toast(clearDag ? '规则已更新，旧的连线编排已清除' : '规则已更新');
       } else {
         await apiRequest('/alarm-rules', { method: 'POST', body });
         toast('规则已创建');
@@ -583,6 +609,12 @@ function RuleFormModal({
                 placeholder="车间A, 重点设备"
               />
             </div>
+            {rule?.graph?.dag && (
+              <div className="rounded-xs border border-amber-100 bg-amber-100/40 px-3 py-2 text-[11.5px] leading-relaxed text-amber-700">
+                该规则已使用可视化编排。在这里增删或调整条件 /
+                动作并保存，会清除连线编排并切换为线性执行；建议优先在「规则编排」中修改。
+              </div>
+            )}
             <div>
               <label className="label">条件数组（JSON）</label>
               <textarea
@@ -822,8 +854,11 @@ function RuleExecutionsModal({
   rule: AlarmRuleItem | null;
   onClose: () => void;
 }) {
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+  useEffect(() => setPage(1), [rule?.id]);
   const { data, isLoading, error } = useSWR<Paginated<RuleExecutionItem>>(
-    rule ? `/alarm-rules/${rule.id}/executions?page=1&pageSize=20` : null,
+    rule ? `/alarm-rules/${rule.id}/executions?page=${page}&pageSize=${pageSize}` : null,
     fetcher,
   );
 
@@ -847,7 +882,7 @@ function RuleExecutionsModal({
       ) : (data?.list.length ?? 0) === 0 ? (
         <p className="py-6 text-center text-[12px] text-slate-400">暂无执行记录</p>
       ) : (
-        <div className="max-h-[460px] divide-y divide-mist-100 overflow-y-auto">
+        <div className="max-h-[420px] divide-y divide-mist-100 overflow-y-auto">
           {data?.list.map((execution) => (
             <div key={execution.id} className="py-3">
               <div className="flex flex-wrap items-center gap-2 text-[12px]">
@@ -870,6 +905,9 @@ function RuleExecutionsModal({
             </div>
           ))}
         </div>
+      )}
+      {data && data.total > 0 && (
+        <Pagination page={page} pageSize={pageSize} total={data.total} onChange={setPage} />
       )}
     </Modal>
   );
@@ -1092,7 +1130,7 @@ export function AlarmRulesPage() {
   if (ruleType) query.set('ruleType', ruleType);
   if (enabled) query.set('enabled', enabled);
 
-  const { data, isLoading, mutate } = useSWR<Paginated<AlarmRuleItem>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<AlarmRuleItem>>(
     `/alarm-rules?${query.toString()}`,
     fetcher,
   );
@@ -1133,7 +1171,7 @@ export function AlarmRulesPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
             <Link to="/alarms" className="hover:text-slate-600">
@@ -1147,7 +1185,7 @@ export function AlarmRulesPage() {
             阈值、事件与离线三类规则，命中后自动收敛到告警台账。
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link to="/alarms" className="btn btn-ghost">
             <ArrowLeft size={14} />
             返回台账
@@ -1185,6 +1223,7 @@ export function AlarmRulesPage() {
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="搜索规则名称"
+                aria-label="搜索告警规则"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -1198,6 +1237,7 @@ export function AlarmRulesPage() {
               setRuleType(event.target.value);
               setPage(1);
             }}
+            aria-label="筛选规则类型"
           >
             <option value="">全部类型</option>
             <option value="threshold">阈值</option>
@@ -1211,6 +1251,7 @@ export function AlarmRulesPage() {
               setEnabled(event.target.value);
               setPage(1);
             }}
+            aria-label="筛选规则状态"
           >
             <option value="">全部状态</option>
             <option value="1">启用</option>
@@ -1240,7 +1281,19 @@ export function AlarmRulesPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && (data?.list.length ?? 0) === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={8}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      规则加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && (data?.list.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={8}>
                     <EmptyState

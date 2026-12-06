@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { ScrollText, Search } from 'lucide-react';
 import type { AuditLogItem, Paginated } from '@iotbase/types';
@@ -19,42 +20,65 @@ const actionLabels: Record<string, string> = {
   'auth.login_failed': '登录失败',
 };
 
+// 与审计中间件从请求路径中提取的 resource 保持一致
 const resourceLabels: Record<string, string> = {
   auth: '认证',
   users: '用户',
   roles: '角色',
-  products: '产品',
+  products: '产品与物模型',
   devices: '设备',
   'device-groups': '设备分组',
+  'device-templates': '设备模板',
+  'thing-parts': '部件库',
+  assets: '素材库',
+  scenes: '数字孪生',
   alarms: '告警',
   'alarm-rules': '告警规则',
-  groups: '分组',
+  'notify-channels': '通知渠道',
+  ota: '固件升级',
+  ai: 'AI 能力',
+  mcp: '开放 MCP',
   system: '系统配置',
-  'audit-logs': '审计日志',
+  telemetry: '时序数据',
+  observability: '可观测性',
 };
 
 export function AuditLogsPage() {
-  const [page, setPage] = useState(1);
-  const [usernameInput, setUsernameInput] = useState('');
-  const [username, setUsername] = useState('');
-  const [action, setAction] = useState('');
-  const [resource, setResource] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const username = searchParams.get('username') ?? '';
+  const action = searchParams.get('action') ?? '';
+  const resource = searchParams.get('resource') ?? '';
+  const [usernameInput, setUsernameInput] = useState(username);
   const [expanded, setExpanded] = useState<number | null>(null);
+
+  useEffect(() => setUsernameInput(username), [username]);
+  useEffect(() => setExpanded(null), [searchParams.toString()]);
 
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
   if (username) query.set('username', username);
   if (action) query.set('action', action);
   if (resource) query.set('resource', resource);
 
-  const { data, isLoading } = useSWR<Paginated<AuditLogItem>>(
+  const { data, isLoading, error, mutate } = useSWR<Paginated<AuditLogItem>>(
     `/audit-logs?${query.toString()}`,
     fetcher,
   );
 
+  function updateFilter(patch: Record<string, string | null>): void {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    // 翻页时保留 page；修改筛选条件时回到第一页
+    if (!('page' in patch)) next.delete('page');
+    setSearchParams(next, { replace: true });
+  }
+
   function submitSearch(event: FormEvent) {
     event.preventDefault();
-    setPage(1);
-    setUsername(usernameInput.trim());
+    updateFilter({ username: usernameInput.trim() || null });
   }
 
   return (
@@ -79,6 +103,7 @@ export function AuditLogsPage() {
                 value={usernameInput}
                 onChange={(event) => setUsernameInput(event.target.value)}
                 placeholder="操作人用户名"
+                aria-label="操作人用户名"
               />
             </div>
             <button className="btn btn-ghost h-8" type="submit">
@@ -88,10 +113,8 @@ export function AuditLogsPage() {
           <select
             className="input h-8 w-[132px]"
             value={action}
-            onChange={(event) => {
-              setAction(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) => updateFilter({ action: event.target.value || null })}
+            aria-label="筛选动作"
           >
             <option value="">全部动作</option>
             {Object.entries(actionLabels).map(([value, label]) => (
@@ -103,10 +126,8 @@ export function AuditLogsPage() {
           <select
             className="input h-8 w-[120px]"
             value={resource}
-            onChange={(event) => {
-              setResource(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) => updateFilter({ resource: event.target.value || null })}
+            aria-label="筛选资源"
           >
             <option value="">全部资源</option>
             {Object.entries(resourceLabels).map(([value, label]) => (
@@ -138,7 +159,19 @@ export function AuditLogsPage() {
                   </td>
                 </tr>
               )}
-              {!isLoading && (data?.list.length ?? 0) === 0 && (
+              {error && !isLoading && (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="flex items-center justify-center gap-3 py-10 text-[12px] text-coral-600">
+                      审计日志加载失败：{error.message}
+                      <button className="btn btn-ghost h-7" onClick={() => void mutate()}>
+                        重试
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {!isLoading && !error && (data?.list.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={7}>
                     <EmptyState
@@ -150,58 +183,57 @@ export function AuditLogsPage() {
                 </tr>
               )}
               {data?.list.map((item) => (
-                <tr key={item.id}>
-                  <td className="data-num whitespace-nowrap text-[12px] text-slate-600">
-                    {item.createdAt}
-                  </td>
-                  <td>
-                    <span className="text-[12px] text-ink-900">{item.username ?? '匿名'}</span>
-                  </td>
-                  <td>
-                    <Badge tone={item.action === 'delete' ? 'coral' : 'slate'}>
-                      {actionLabels[item.action] ?? item.action}
-                    </Badge>
-                  </td>
-                  <td className="text-[12px] text-slate-600">
-                    {resourceLabels[item.resource] ?? item.resource}
-                    {item.resourceId ? ` #${item.resourceId}` : ''}
-                  </td>
-                  <td>
-                    <Badge tone={item.status < 400 ? 'teal' : 'coral'}>{item.status}</Badge>
-                  </td>
-                  <td>
-                    <div className="font-mono text-[11px] text-slate-600">{item.ip ?? '—'}</div>
-                    <div className="font-mono text-[10px] text-slate-400">
-                      {item.method} {item.path}
-                    </div>
-                  </td>
-                  <td className="text-right">
-                    {item.detail ? (
-                      <button
-                        className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
-                        onClick={() => setExpanded(expanded === item.id ? null : item.id)}
-                      >
-                        {expanded === item.id ? '收起' : '查看'}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-300">—</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {expanded !== null && (
-                <tr>
-                  <td colSpan={7} className="bg-mist-50">
-                    <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-slate-600">
-                      {JSON.stringify(
-                        data?.list.find((item) => item.id === expanded)?.detail ?? {},
-                        null,
-                        2,
+                <Fragment key={item.id}>
+                  <tr>
+                    <td className="data-num whitespace-nowrap text-[12px] text-slate-600">
+                      {item.createdAt}
+                    </td>
+                    <td>
+                      <span className="text-[12px] text-ink-900">{item.username ?? '匿名'}</span>
+                    </td>
+                    <td>
+                      <Badge tone={item.action === 'delete' ? 'coral' : 'slate'}>
+                        {actionLabels[item.action] ?? item.action}
+                      </Badge>
+                    </td>
+                    <td className="text-[12px] text-slate-600">
+                      {resourceLabels[item.resource] ?? item.resource}
+                      {item.resourceId ? ` #${item.resourceId}` : ''}
+                    </td>
+                    <td>
+                      <Badge tone={item.status < 400 ? 'teal' : 'coral'}>{item.status}</Badge>
+                    </td>
+                    <td>
+                      <div className="font-mono text-[11px] text-slate-600">{item.ip ?? '—'}</div>
+                      <div className="font-mono text-[10px] text-slate-400">
+                        {item.method} {item.path}
+                      </div>
+                    </td>
+                    <td className="text-right">
+                      {item.detail ? (
+                        <button
+                          className="rounded-xs px-2 py-1 text-[12px] text-teal-700 hover:bg-teal-50"
+                          onClick={() => setExpanded(expanded === item.id ? null : item.id)}
+                          aria-expanded={expanded === item.id}
+                        >
+                          {expanded === item.id ? '收起' : '查看'}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-300">—</span>
                       )}
-                    </pre>
-                  </td>
-                </tr>
-              )}
+                    </td>
+                  </tr>
+                  {expanded === item.id && (
+                    <tr>
+                      <td colSpan={7} className="bg-mist-50">
+                        <pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-slate-600">
+                          {JSON.stringify(item.detail ?? {}, null, 2)}
+                        </pre>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
             </tbody>
           </table>
         </div>
@@ -210,7 +242,7 @@ export function AuditLogsPage() {
           page={page}
           pageSize={PAGE_SIZE}
           total={data?.total ?? 0}
-          onChange={setPage}
+          onChange={(next) => updateFilter({ page: next > 1 ? String(next) : null })}
         />
       </div>
     </div>

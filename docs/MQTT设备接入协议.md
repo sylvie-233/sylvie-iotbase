@@ -92,6 +92,8 @@ BASE = iot/{PK}/{DN}/thing
 | 上行 | `BASE/service/{serviceId}/reply` | 回应平台服务调用 |
 | 下行 | `BASE/property/set` | 平台设置属性（期望值） |
 | 下行 | `BASE/service/{serviceId}/call` | 平台调用服务 |
+| 下行 | `BASE/ota/upgrade` | OTA 固件升级通知 |
+| 上行 | `BASE/ota/progress` | OTA 升级进度上报 |
 | 下行（可选） | `BASE/property/post/reply` | 平台对属性上报的应答（当前平台不发布，预留） |
 
 建议设备连接后订阅：
@@ -99,6 +101,7 @@ BASE = iot/{PK}/{DN}/thing
 ```
 BASE/property/set
 BASE/service/+/call
+BASE/ota/upgrade
 ```
 
 `eventId` / `serviceId` 必须与物模型中的标识符完全一致（大小写敏感），规则为 `^[a-zA-Z][a-zA-Z0-9_]*$`，最长 64 字符。
@@ -231,6 +234,38 @@ Topic：`BASE/service/{serviceId}/reply`
 
 ---
 
+### 5.5 OTA 升级进度
+
+Topic：`BASE/ota/progress`
+
+设备收到 `ota/upgrade` 后，在下载、安装与完成时上报进度：
+
+```json
+{
+  "taskId": 12,
+  "taskDeviceId": 34,
+  "status": "downloading",
+  "progress": 45,
+  "version": "1.2.0",
+  "error": null,
+  "ts": 1765000000000
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `taskId` | 是 | 升级任务 ID（来自下行通知） |
+| `taskDeviceId` | 推荐 | 任务设备明细 ID，便于平台精确定位 |
+| `status` | 是 | `downloading` / `installing` / `success` / `failed` |
+| `progress` | 否 | 0-100；`success` 时平台自动记为 100 |
+| `version` | 否 | 目标固件版本，便于排查 |
+| `error` | `failed` 时必填 | 失败原因，平台截断保存 500 字符 |
+
+- 平台按 `taskId + 设备` 匹配任务明细；`success` 会把设备固件版本更新为目标版本。
+- 长时间无进度（默认 30 分钟）会被后台标记为 `timeout`，可在控制台重试。
+
+---
+
 ## 6. 下行报文
 
 平台通过 QoS 1 发布，报文体如下。
@@ -271,6 +306,34 @@ Topic：`BASE/service/{serviceId}/call`
 - 设备执行后发布 `service/{serviceId}/reply`，回传同一个 `id`。
 
 > 注意：平台只会向**在线**设备下发服务调用；设备离线时调用会直接返回 4090。属性设置允许离线保存期望值。
+
+### 6.3 OTA 固件升级
+
+Topic：`BASE/ota/upgrade`
+
+```json
+{
+  "id": "ota-12-34",
+  "taskId": 12,
+  "taskDeviceId": 34,
+  "version": "1.2.0",
+  "title": "温湿度传感器固件",
+  "fileName": "sensor-1.2.0.bin",
+  "size": 524288,
+  "checksum": "9f2c…（SHA-256 hex）",
+  "url": "http://localhost:3000/api/ota/firmwares/3/download?expires=1765086400&signature=…",
+  "previousVersion": "1.1.0",
+  "rollback": false,
+  "ts": 1765000000000
+}
+```
+
+- 设备使用 HTTP GET 下载 `url`；URL 带签名与有效期（默认 24 小时），无需平台 JWT。
+- 下载后应校验 `size` 与 `checksum`（SHA-256），校验通过再刷写；失败时上报 `failed` 并带上 `error`。
+- `rollback=true` 表示这是回滚任务；`previousVersion` 为升级前版本，可用于本地记录。
+- 任务只对在线设备立即发布；离线设备在下次上线（连接成功事件或首次上行）后自动补发。
+
+> 设备模拟器会自动模拟下载 / 安装阶段并上报进度，便于联调控制台任务面板。
 
 ---
 

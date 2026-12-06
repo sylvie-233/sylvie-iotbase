@@ -197,6 +197,15 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 控制台 `/resources?tab=templates|parts|assets`；产品物模型编辑器的「从部件库导入」会追加部件并检查标识符冲突，保存物模型后生效。
 - 模板应用失败时删除已创建的空产品；模板 / 部件快照需剥离物模型元素的 `id`，避免复用旧主键。
 
+## OTA 固件升级
+
+- 表：`iot_firmware`（产品 + 版本唯一、`storage_path`、SHA-256、状态）、`iot_ota_task`（目标类型 / 计数 / 状态 / `rollback_task_id`）、`iot_ota_task_device`（任务 + 设备唯一、进度 / 尝试 / 前版本 / `previous_firmware_id`），初始化见 `scripts/init/16-ota.sql`；权限 `ota:view/manage`。
+- 固件文件存 `OTA_STORAGE_DIR`（Docker 卷 `ota-data`），上传走 multipart `POST /api/ota/firmwares`；下载使用 HMAC 签名 URL `GET /api/ota/firmwares/{id}/download?expires=&signature=`，该路径在 auth 的 `PUBLIC_PATH_RE` 中放行（仅 GET），签名密钥与有效期见 `env.ota`。
+- MQTT Topic：下行 `thing/ota/upgrade`（`thingTopics.otaUpgrade`），上行 `thing/ota/progress`（`thingTopics.otaProgress`）。ingest 只解析进度并通过 `PlatformEvents.OTA_PROGRESS` 事件交给 `ota.service`，避免 ingest ↔ service 循环依赖；`otaService.start()` 在 main 中注册监听。
+- 任务创建在事务内写入任务与设备明细（每批 200 行）；在线设备立即发布，离线设备在 `DEVICE_ONLINE` 时由 `dispatchPendingForDevice` 补发。`refreshTask()` 按设备状态聚合计数并给出 running/success/failed/partial；`sweepTimeouts()` 由后台巡检标记超时。
+- 设备 `success` 时更新 `iot_device.firmware_version`；升级前版本与固件 ID 在创建任务时快照，回滚默认选择成功设备的主流前版本。重试只重置 failed/timeout；取消把非终态设备置为 skipped。
+- 控制台 `/ota?tab=firmwares|tasks`；设备模拟器订阅 `thing/ota/upgrade` 并模拟下载 / 安装进度上报。
+
 ## 控制台交互约定
 
 - 全局快捷键：`Ctrl/⌘ + K` 打开命令面板（`CommandPalette`：页面跳转、API 文档、模拟器入口），`Ctrl/⌘ + B` 折叠侧栏；折叠状态存 `localStorage: iotbase_sidebar_collapsed`。

@@ -1,5 +1,6 @@
 import type { ErrorHandler, NotFoundHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { recordError } from '@iotbase/observability';
 import { TsdbError } from '@iotbase/tsdb';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
@@ -24,9 +25,11 @@ export const errorHandler: ErrorHandler<AppEnv> = (error, c) => {
     );
   }
   if (error instanceof TsdbError) {
+    recordError('tdengine', 502);
     errorLogger.warn({ requestId, err: error }, 'TDengine 查询失败');
     return c.json({ code: 5020, message: `时序数据库错误：${error.message}`, data: null }, 502);
   }
+  recordError('unhandled', 500);
   errorLogger.error({ requestId, err: error }, '未处理的服务端异常');
   return c.json({ code: 5000, message: '服务器内部错误', data: null }, 500);
 };

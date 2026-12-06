@@ -16,6 +16,7 @@ function envBool(name: string, fallback: boolean): boolean {
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 const jwtSecret = process.env.JWT_SECRET ?? 'iotbase-dev-secret-change-me';
+const redisEnabled = envBool('REDIS_ENABLED', true);
 
 if (nodeEnv === 'production' && jwtSecret === 'iotbase-dev-secret-change-me') {
   throw new Error('生产环境必须配置 JWT_SECRET');
@@ -43,7 +44,7 @@ export const env = {
   },
 
   redis: {
-    enabled: envBool('REDIS_ENABLED', true),
+    enabled: redisEnabled,
     host: process.env.REDIS_HOST ?? '127.0.0.1',
     port: envInt('REDIS_PORT', 6379),
     password: process.env.REDIS_PASSWORD || undefined,
@@ -96,5 +97,26 @@ export const env = {
     /** 设备超过该分钟数仍停在非终态则标记 timeout */
     timeoutMinutes: envInt('OTA_TIMEOUT_MINUTES', 30),
     sweepIntervalMs: envInt('OTA_SWEEP_INTERVAL_MS', 60_000),
+  },
+
+  observability: {
+    /** OpenTelemetry 默认关闭，本地 / 容器启用 obs profile 后置 true */
+    otelEnabled: envBool('OTEL_ENABLED', false),
+    otelEndpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? 'http://localhost:4318',
+    serviceName: process.env.OTEL_SERVICE_NAME ?? 'iotbase-api',
+    /** 配置后 Prometheus 抓取需要携带 Bearer Token */
+    metricsToken: process.env.METRICS_TOKEN || undefined,
+    /** Grafana 告警回调鉴权（可选） */
+    alertToken: process.env.OBSERVABILITY_ALERT_TOKEN || undefined,
+  },
+
+  queue: {
+    /** 规则动作异步队列（依赖 Redis） */
+    enabled: envBool('RULE_QUEUE_ENABLED', true) && redisEnabled,
+    workerEnabled: envBool('RULE_WORKER_ENABLED', true),
+    concurrency: envInt('RULE_WORKER_CONCURRENCY', 5),
+    attempts: envInt('RULE_QUEUE_ATTEMPTS', 3),
+    maxDepth: envInt('RULE_QUEUE_MAX_DEPTH', 5000),
+    prefix: process.env.RULE_QUEUE_PREFIX ?? 'iotbase-bull',
   },
 } as const;

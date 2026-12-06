@@ -8,6 +8,7 @@ import {
   UPLINK_FILTER,
 } from '@iotbase/mqtt';
 import type { DeviceItem, OtaProgressPayload, ThingModel } from '@iotbase/types';
+import { recordMqttMessage, withSpan } from '@iotbase/observability';
 import { cache } from '../clients.js';
 import { env } from '../config/env.js';
 import {
@@ -21,6 +22,7 @@ import {
 import { deviceService } from '../services/device.service.js';
 import { metricsService } from '../services/metrics.service.js';
 import { productService } from '../services/product.service.js';
+import { rateLimitService } from '../services/rate-limit.service.js';
 import { insertEvent, insertTelemetryBatch } from '../tsdb/telemetry.js';
 import { moduleLogger } from '../utils/logger.js';
 
@@ -181,6 +183,7 @@ async function handleProperty(input: {
 }): Promise<void> {
   const { message } = input;
   if (!message.params) return;
+  recordMqttMessage('property');
   const device = await resolveDevice(input.productKey, input.deviceId);
   if (!device) {
     log.warn({ deviceId: input.deviceId }, '忽略未知或已停用设备的上报');
@@ -247,6 +250,7 @@ async function handleDeviceEvent(input: {
 }): Promise<void> {
   const { message } = input;
   if (!message.identifier) return;
+  recordMqttMessage('event');
   const device = await resolveDevice(input.productKey, input.deviceId);
   if (!device) return;
 
@@ -293,6 +297,7 @@ async function handleOtaProgress(topic: string, payload: Buffer): Promise<void> 
     return;
   }
 
+  recordMqttMessage('ota_progress');
   const device = await resolveDevice(productKey, deviceId);
   if (!device) {
     log.warn({ deviceId }, '忽略未知或已停用设备的 OTA 进度');
@@ -327,11 +332,31 @@ async function handleOtaProgress(topic: string, payload: Buffer): Promise<void> 
 }
 
 async function dispatchMessage(topic: string, payload: Buffer): Promise<void> {
+  if (topic.startsWith('$SYS/')) {
+    await withSpan('mqtt.system_event', () => handleSysEvent(topic, payload), {
+      'messaging.destination.name': topic,
+    });
+    return;
+  }
+  await withSpan('mqtt.message', () => processMessage(topic, payload), {
+    'messaging.system': 'mqtt',
+    'messaging.destination.name': topic,
+    'messaging.message.body.size': payload.length,
+  });
+}
+
+async function processMessage(topic: string, payload: Buffer): Promise<void> {
   try {
-    if (topic.startsWith('$SYS/')) {
-      await handleSysEvent(topic, payload);
-      return;
+    // 设备级 / 产品级 TPS 限流：在解析与查库前执行，过载时直接丢弃
+    const route = /^iot\/([^/]+)\/([^/]+)\//.exec(topic);
+    if (route) {
+      const limited = await rateLimitService.checkMessage(route[1]!, route[2]!);
+      if (limited) {
+        log.debug({ deviceId: route[2], scope: limited }, '消息触发 TPS 限流，已丢弃');
+        return;
+      }
     }
+
     if (topic.includes('/thing/ota/')) {
       await handleOtaProgress(topic, payload);
       return;
@@ -358,6 +383,7 @@ async function dispatchMessage(topic: string, payload: Buffer): Promise<void> {
       return;
     }
     if (message.kind === 'service_reply') {
+      recordMqttMessage('service_reply');
       const device = await resolveDevice(parsed.productKey, parsed.deviceId);
       if (device) {
         await touchDevice(device);
@@ -372,6 +398,7 @@ async function dispatchMessage(topic: string, payload: Buffer): Promise<void> {
       return;
     }
     if (message.kind === 'set_reply') {
+      recordMqttMessage('set_reply');
       const device = await resolveDevice(parsed.productKey, parsed.deviceId);
       if (device) {
         await touchDevice(device);

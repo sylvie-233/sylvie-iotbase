@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { cors } from 'hono/cors';
+import { initTracing, shutdownTracing } from '@iotbase/observability';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { cache, db } from './clients.js';
@@ -7,6 +8,7 @@ import { startBackgroundJobs, stopBackgroundJobs } from './jobs/background.js';
 import { auditMiddleware } from './middleware/audit.js';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { requestObservability } from './middleware/observability.js';
 import { requestLoggerMiddleware } from './middleware/request-logger.js';
 import { startMqttIngest, stopMqttIngest } from './mqtt/ingest.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
@@ -19,6 +21,7 @@ import { registerDeviceRoutes } from './routes/device.routes.js';
 import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerNotifyChannelRoutes } from './routes/notify-channel.routes.js';
+import { registerObservabilityRoutes } from './routes/observability.routes.js';
 import { registerOtaRoutes } from './routes/ota.routes.js';
 import { registerProductRoutes } from './routes/product.routes.js';
 import { registerResourceRoutes } from './routes/resource.routes.js';
@@ -28,22 +31,32 @@ import { registerUserRoutes } from './routes/users.routes.js';
 import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSceneRoutes } from './routes/scene.routes.js';
 import { registerSystemRoutes } from './routes/system.routes.js';
+import { alarmService } from './services/alarm.service.js';
 import { mqBridgeService } from './services/mq-bridge.service.js';
 import { otaService } from './services/ota.service.js';
 import { streamService } from './services/stream.service.js';
+import { startRuleQueue, stopRuleQueue } from './queues/rule.queue.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
 
 async function main(): Promise<void> {
+  initTracing({
+    serviceName: env.observability.serviceName,
+    endpoint: env.observability.otelEndpoint,
+    enabled: env.observability.otelEnabled,
+  });
+
   const app = createApp();
 
   app.use('*', cors({ origin: env.corsOrigin }));
+  app.use('*', requestObservability);
   app.use('*', requestLoggerMiddleware);
   app.use('/api/*', auditMiddleware);
   app.use('/api/*', authenticate);
 
   registerEmqxRoutes(app);
   registerHealthRoutes(app);
+  registerObservabilityRoutes(app);
   registerAuthRoutes(app);
   registerUserRoutes(app);
   registerRoleRoutes(app);
@@ -80,6 +93,7 @@ async function main(): Promise<void> {
   })();
 
   otaService.start();
+  startRuleQueue((data) => alarmService.executeQueued(data));
   startBackgroundJobs();
   streamService.init();
 
@@ -87,7 +101,8 @@ async function main(): Promise<void> {
     logger.info(`收到 ${signal}，正在关闭服务...`);
     stopBackgroundJobs();
     server.close();
-    await stopMqttIngest();
+    await Promise.allSettled([stopRuleQueue(), stopMqttIngest()]);
+    await shutdownTracing();
     await Promise.allSettled([cache.close(), db.close(), mqBridgeService.close()]);
     process.exit(0);
   };

@@ -17,6 +17,12 @@ import type {
   ThingModel,
 } from '@iotbase/types';
 import { buildPaginated, formatDateTime, normalizePage, nowDateTime } from '@iotbase/utils';
+import {
+  recordRateLimited,
+  recordRuleAction,
+  recordRuleEvaluation,
+  withSpan,
+} from '@iotbase/observability';
 import { cache, db } from '../clients.js';
 import {
   events,
@@ -75,6 +81,8 @@ import { deviceGroupService } from './device-group.service.js';
 import { mqBridgeService } from './mq-bridge.service.js';
 import { notifyChannelService } from './notify-channel.service.js';
 import { productService } from './product.service.js';
+import { rateLimitService } from './rate-limit.service.js';
+import { enqueueRuleAction, type QueuedRuleAction } from '../queues/rule.queue.js';
 import {
   buildRuleDag,
   describeConditions,
@@ -89,6 +97,15 @@ import {
 
 const log = moduleLogger('alarm');
 const THRESHOLD_OPERATORS = new Set(['>', '>=', '<', '<=', '=', '!=']);
+const NETWORK_ACTION_TYPES = new Set(['http', 'mqtt', 'kafka', 'rabbitmq']);
+
+/** 动作熔断期间抛出，调用方按「跳过」而不是失败处理 */
+export class ActionCircuitOpenError extends Error {
+  constructor() {
+    super('动作处于熔断冷却期，本次跳过');
+    this.name = 'ActionCircuitOpenError';
+  }
+}
 
 export interface AlarmRuleListQuery {
   page?: number;
@@ -490,11 +507,7 @@ class AlarmService {
     return created;
   }
 
-  async updateRule(
-    id: number,
-    input: AlarmRuleInput,
-    operatorId?: number,
-  ): Promise<AlarmRuleItem> {
+  async updateRule(id: number, input: AlarmRuleInput, operatorId?: number): Promise<AlarmRuleItem> {
     const existing = await db.first<AlarmRuleRow>(...toArgs(sqlSelectAlarmRuleById(id)));
     if (!existing) throw notFound('告警规则不存在');
 
@@ -523,8 +536,7 @@ class AlarmService {
       conditions: conditions.length > 0 ? conditions : undefined,
     });
     const conditionLogic =
-      input.conditionLogic ??
-      (existing.condition_logic === 'OR' ? 'OR' : 'AND');
+      input.conditionLogic ?? (existing.condition_logic === 'OR' ? 'OR' : 'AND');
     const forSeconds =
       existing.rule_type === 'threshold'
         ? clampForSeconds(input.forSeconds, Number(existing.for_seconds) || 0)
@@ -750,13 +762,8 @@ class AlarmService {
                 },
               ]
             : [];
-    const { matched, results } = evaluateConditions(
-      conditions,
-      rule.conditionLogic,
-      input.params,
-    );
-    const previewActions =
-      rule.actions.length > 0 ? rule.actions : [{ type: 'alarm' as const }];
+    const { matched, results } = evaluateConditions(conditions, rule.conditionLogic, input.params);
+    const previewActions = rule.actions.length > 0 ? rule.actions : [{ type: 'alarm' as const }];
     const graph = parseJson<RuleGraph | null>(rule.graph, null);
     const { dag } = buildRuleDag(graph);
     if (dag) {
@@ -1177,6 +1184,7 @@ class AlarmService {
     const conditions = triggerType === 'offline' ? [] : ruleRuntimeConditions(rule);
     const logic: RuleConditionLogic = rule.condition_logic === 'OR' ? 'OR' : 'AND';
     const { matched, results } = evaluateConditions(conditions, logic, source);
+    recordRuleEvaluation(triggerType, matched);
     const graph = parseJson<RuleGraph | null>(rule.graph, null);
     const dagMode = buildRuleDag(graph).dag !== null;
     const stateKey = `rule:dag:state:${rule.id}:${device.id}`;
@@ -1193,7 +1201,7 @@ class AlarmService {
         await cache.setJson(stateKey, false, 86_400);
         // 仅在「匹配 → 不匹配」的边沿执行一次不满足分支，避免恢复后每次上报都触发
         if (wasMatched === true) {
-          await this.executeActions(rule, device, triggerType, source, results, logic, false);
+          await this.dispatchActions(rule, device, triggerType, source, results, logic, false);
         }
       }
       return;
@@ -1204,7 +1212,96 @@ class AlarmService {
       return;
     }
 
-    await this.executeActions(rule, device, triggerType, source, results, logic, true);
+    await this.dispatchActions(rule, device, triggerType, source, results, logic, true);
+  }
+
+  /**
+   * 动作调度：先做规则频率限制，再尝试入队；队列不可用时回退到同步执行。
+   * 事件评估本身保留在进程内（低延迟），慢动作交给 Worker。
+   */
+  private async dispatchActions(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+    matched = true,
+  ): Promise<void> {
+    if (!(await rateLimitService.allowRuleAction(rule.id))) {
+      log.warn({ rule: rule.name, deviceId: device.deviceId }, '规则动作触发频率超过限制');
+      await this.recordExecution(
+        rule,
+        device,
+        triggerType,
+        source,
+        results,
+        logic,
+        [
+          {
+            type: 'rate_limit',
+            ok: false,
+            skipped: true,
+            error: '规则动作触发频率超过限制',
+          },
+        ],
+        undefined,
+        matched,
+      );
+      return;
+    }
+
+    const payload: QueuedRuleAction = {
+      ruleId: rule.id,
+      devicePk: device.id,
+      triggerType,
+      source,
+      results,
+      logic,
+      matched,
+    };
+    const enqueueResult = await enqueueRuleAction(payload);
+    if (enqueueResult === 'queued') return;
+    if (enqueueResult === 'full') {
+      await this.recordExecution(
+        rule,
+        device,
+        triggerType,
+        source,
+        results,
+        logic,
+        [{ type: 'queue', ok: false, skipped: true, error: '规则动作队列已满' }],
+        undefined,
+        matched,
+      );
+      return;
+    }
+    await this.executeActions(rule, device, triggerType, source, results, logic, matched);
+  }
+
+  /** 队列 Worker 调用：重新加载规则与设备后执行动作 */
+  async executeQueued(data: QueuedRuleAction): Promise<void> {
+    const row = await db.first<AlarmRuleRow>(...toArgs(sqlSelectAlarmRuleById(data.ruleId)));
+    if (!row) {
+      log.warn({ ruleId: data.ruleId }, '规则已删除，跳过队列中的动作');
+      return;
+    }
+    let device: DeviceItem;
+    try {
+      device = await deviceService.get(data.devicePk);
+    } catch {
+      log.warn({ devicePk: data.devicePk }, '设备已删除，跳过队列中的动作');
+      return;
+    }
+    await this.executeActions(
+      row,
+      device,
+      data.triggerType,
+      data.source,
+      data.results,
+      data.logic,
+      data.matched,
+    );
   }
 
   private async executeActions(
@@ -1219,15 +1316,7 @@ class AlarmService {
     const graph = parseJson<RuleGraph | null>(rule.graph, null);
     const { dag, error } = buildRuleDag(graph);
     if (dag) {
-      const outcome = await this.executeDag(
-        rule,
-        device,
-        triggerType,
-        source,
-        results,
-        logic,
-        dag,
-      );
+      const outcome = await this.executeDag(rule, device, triggerType, source, results, logic, dag);
       await this.recordExecution(
         rule,
         device,
@@ -1246,24 +1335,49 @@ class AlarmService {
     }
 
     const actions = this.runtimeActions(rule);
-    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> = [];
+    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> =
+      [];
     const vars: Record<string, unknown> = {};
 
-    for (const action of actions) {
+    for (const [actionIndex, action] of actions.entries()) {
       if (action.when) {
         const gate = evaluateConditions([action.when], 'AND', source);
         if (!gate.matched) {
           actionResults.push({ type: action.type, ok: true, skipped: true });
+          recordRuleAction(action.type, 'skipped');
           continue;
         }
       }
       try {
-        await this.executeAction(rule, device, action, triggerType, source, results, logic, vars);
+        await withSpan(
+          `rule.action.${action.type}`,
+          () =>
+            this.executeAction(
+              rule,
+              device,
+              action,
+              triggerType,
+              source,
+              results,
+              logic,
+              vars,
+              actionIndex,
+            ),
+          { 'rule.id': rule.id, 'action.type': action.type, 'device.id': device.id },
+        );
         actionResults.push({ type: action.type, ok: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        actionResults.push({ type: action.type, ok: false, error: message });
-        log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
+        const circuitOpen = error instanceof ActionCircuitOpenError;
+        actionResults.push({
+          type: action.type,
+          ok: circuitOpen,
+          skipped: circuitOpen || undefined,
+          error: message,
+        });
+        if (!circuitOpen) {
+          log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
+        }
       }
     }
 
@@ -1295,7 +1409,8 @@ class AlarmService {
   }> {
     const actions = this.runtimeActions(rule);
     const conditions = ruleRuntimeConditions(rule);
-    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> = [];
+    const actionResults: Array<{ type: string; ok: boolean; error?: string; skipped?: boolean }> =
+      [];
     const nodeResults: RuleDagNodeResult[] = [];
     const vars: Record<string, unknown> = {};
     const executed = new Set<string>();
@@ -1343,6 +1458,7 @@ class AlarmService {
         const gate = evaluateConditions([action.when], 'AND', source);
         if (!gate.matched) {
           actionResults.push({ type: action.type, ok: true, skipped: true });
+          recordRuleAction(action.type, 'skipped');
           nodeResults.push({
             id: nodeId,
             type: 'action',
@@ -1354,15 +1470,21 @@ class AlarmService {
         }
       }
       try {
-        await service.executeAction(
-          rule,
-          device,
-          action,
-          triggerType,
-          source,
-          results,
-          logic,
-          vars,
+        await withSpan(
+          `rule.action.${action.type}`,
+          () =>
+            service.executeAction(
+              rule,
+              device,
+              action,
+              triggerType,
+              source,
+              results,
+              logic,
+              vars,
+              node.actionIndex ?? -1,
+            ),
+          { 'rule.id': rule.id, 'action.type': action.type, 'device.id': device.id },
         );
         actionResults.push({ type: action.type, ok: true });
         nodeResults.push({
@@ -1373,15 +1495,23 @@ class AlarmService {
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        actionResults.push({ type: action.type, ok: false, error: message });
+        const circuitOpen = error instanceof ActionCircuitOpenError;
+        actionResults.push({
+          type: action.type,
+          ok: circuitOpen,
+          skipped: circuitOpen || undefined,
+          error: message,
+        });
         nodeResults.push({
           id: nodeId,
           type: 'action',
-          status: 'failed',
+          status: circuitOpen ? 'skipped' : 'failed',
           actionType: action.type,
           error: message,
         });
-        log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
+        if (!circuitOpen) {
+          log.warn({ err: error, rule: rule.name, action: action.type }, '规则动作执行失败');
+        }
       }
       await runOutgoing(nodeId, null);
     }
@@ -1462,7 +1592,65 @@ class AlarmService {
     throw new Error(`${label} 发送失败：${message}`);
   }
 
+  /**
+   * 动作执行入口：网络类动作带熔断保护；执行结果统一写入指标。
+   * 实际动作逻辑在 performAction 中。
+   */
   private async executeAction(
+    rule: AlarmRuleRow,
+    device: DeviceItem,
+    action: RuleAction,
+    triggerType: 'threshold' | 'event' | 'offline',
+    source: Record<string, unknown>,
+    results: ReturnType<typeof evaluateConditions>['results'],
+    logic: RuleConditionLogic,
+    vars: Record<string, unknown>,
+    actionIndex: number,
+  ): Promise<void> {
+    const network = NETWORK_ACTION_TYPES.has(action.type);
+    const breakerKey = `rule:breaker:${rule.id}:${actionIndex}`;
+    let breakerState: { failures: number; openUntil: number } | null = null;
+
+    if (network) {
+      breakerState = await cache.getJson<{ failures: number; openUntil: number }>(breakerKey);
+      if (breakerState && breakerState.openUntil > Date.now()) {
+        recordRuleAction(action.type, 'circuit_open');
+        throw new ActionCircuitOpenError();
+      }
+    }
+
+    try {
+      await this.performAction(rule, device, action, triggerType, source, results, logic, vars);
+      recordRuleAction(action.type, 'success');
+      if (network) await cache.del(breakerKey);
+    } catch (error) {
+      if (error instanceof ActionCircuitOpenError) throw error;
+      recordRuleAction(action.type, 'failure');
+      if (network) {
+        const limits = await rateLimitService.getLimits();
+        const failures = (breakerState?.failures ?? 0) + 1;
+        const openUntil =
+          failures >= limits.breakerFailures
+            ? Date.now() + limits.breakerCooldownSeconds * 1000
+            : 0;
+        await cache.setJson(
+          breakerKey,
+          { failures, openUntil },
+          limits.breakerCooldownSeconds + 60,
+        );
+        if (openUntil > 0) {
+          recordRateLimited('rule_breaker');
+          log.warn(
+            { rule: rule.name, action: action.type, failures },
+            '规则动作连续失败，进入熔断冷却',
+          );
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async performAction(
     rule: AlarmRuleRow,
     device: DeviceItem,
     action: RuleAction,
@@ -1497,15 +1685,11 @@ class AlarmService {
           : await this.buildAlarmContent(rule, device, results, logic);
         const level = action.level ?? rule.level;
         const numeric = results.find((item) => typeof item.actual === 'number');
-        await this.raise(
-          { ...rule, level },
-          device,
-          {
-            content,
-            value: numeric ? Number(numeric.actual) : null,
-            detail: { triggerType, source, conditions: results, logic },
-          },
-        );
+        await this.raise({ ...rule, level }, device, {
+          content,
+          value: numeric ? Number(numeric.actual) : null,
+          detail: { triggerType, source, conditions: results, logic },
+        });
         break;
       }
       case 'notify': {
@@ -1654,10 +1838,7 @@ class AlarmService {
   ): Promise<string> {
     if (results.length === 0) return `${rule.name}：规则触发`;
     if (results.length === 1 && rule.identifier && rule.operator) {
-      const meta = await this.getPropertyMeta(
-        rule.product_id ?? device.productId,
-        rule.identifier,
-      );
+      const meta = await this.getPropertyMeta(rule.product_id ?? device.productId, rule.identifier);
       const unit = meta.unit ? ` ${meta.unit}` : '';
       return `${rule.name}：${meta.name} ${String(results[0]!.actual)}${unit} ${
         rule.operator

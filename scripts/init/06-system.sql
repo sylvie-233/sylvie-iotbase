@@ -21,5 +21,11 @@ VALUES
   ('device.offline_threshold_minutes', '5', '设备离线判定阈值（分钟）'),
   ('telemetry.default_range', '"1h"', '遥测默认查询区间'),
   ('feature.emulator_enabled', 'true', '启用设备模拟器入口'),
+  ('rate.enabled', 'true', '启用消息与规则限流'),
+  ('rate.device_tps', '100', '设备级 TPS 配额'),
+  ('rate.product_tps', '1000', '产品级 TPS 配额'),
+  ('rate.rule_actions_per_minute', '120', '规则动作频率上限（次/分钟）'),
+  ('rate.rule_breaker_failures', '5', '动作熔断失败阈值'),
+  ('rate.rule_breaker_cooldown_seconds', '60', '动作熔断冷却时间（秒）'),
   ('alarm.webhook_url', '""', '告警 Webhook 通知地址（POST JSON，留空关闭）')
 ON DUPLICATE KEY UPDATE config_key = config_key;

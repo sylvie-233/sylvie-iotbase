@@ -1,11 +1,7 @@
 import { z } from '@hono/zod-openapi';
 import { apiResponseSchema } from '../utils/response.js';
 import { ruleActionSchema, ruleConditionSchema } from './alarm.schema.js';
-import {
-  thingEventSchema,
-  thingPropertySchema,
-  thingServiceSchema,
-} from './product.schema.js';
+import { thingEventSchema, thingPropertySchema, thingServiceSchema } from './product.schema.js';
 
 export const authUserSchema = z.object({
   id: z.number(),
@@ -107,6 +103,70 @@ export const thingModelResponseSchema = apiResponseSchema(
     events: z.array(thingEventResponseSchema),
   }),
 );
+
+export const deviceTemplateSummarySchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  category: z.string().nullable(),
+  icon: z.string().nullable(),
+  description: z.string().nullable(),
+  defaultTags: z.array(z.string()),
+  counts: z.object({
+    property: z.number(),
+    service: z.number(),
+    event: z.number(),
+  }),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const deviceTemplateDetailSchema = deviceTemplateSummarySchema.extend({
+  thingModel: z.object({
+    properties: z.array(thingPropertyResponseSchema),
+    services: z.array(thingServiceResponseSchema),
+    events: z.array(thingEventResponseSchema),
+  }),
+});
+
+const thingPartDefinitionSchema = z.union([
+  thingPropertyResponseSchema,
+  thingServiceResponseSchema,
+  thingEventResponseSchema,
+]);
+
+export const thingPartSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  category: z.string().nullable(),
+  kind: z.enum(['property', 'service', 'event']),
+  identifier: z.string(),
+  definition: thingPartDefinitionSchema,
+  description: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const thingPartBulkResultSchema = z.object({
+  created: z.array(thingPartSchema),
+  skipped: z.array(
+    z.object({
+      identifier: z.string(),
+      kind: z.enum(['property', 'service', 'event']),
+      reason: z.string(),
+    }),
+  ),
+});
+
+export const assetSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  kind: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number(),
+  dataUrl: z.string(),
+  description: z.string().nullable(),
+  createdAt: z.string(),
+});
 
 export const deviceSchema = z.object({
   id: z.number(),

@@ -16,6 +16,9 @@ export const Permissions = {
   SCENE_VIEW: 'scene:view',
   SCENE_MANAGE: 'scene:manage',
 
+  RESOURCE_VIEW: 'resource:view',
+  RESOURCE_MANAGE: 'resource:manage',
+
   TELEMETRY_VIEW: 'telemetry:view',
 
   ALARM_VIEW: 'alarm:view',

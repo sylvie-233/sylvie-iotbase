@@ -20,6 +20,7 @@ import { registerEmqxRoutes } from './routes/emqx.routes.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerNotifyChannelRoutes } from './routes/notify-channel.routes.js';
 import { registerProductRoutes } from './routes/product.routes.js';
+import { registerResourceRoutes } from './routes/resource.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
   registerRoleRoutes(app);
   registerAuditRoutes(app);
   registerProductRoutes(app);
+  registerResourceRoutes(app);
   registerDeviceRoutes(app);
   registerDeviceGroupRoutes(app);
   registerCommandRoutes(app);

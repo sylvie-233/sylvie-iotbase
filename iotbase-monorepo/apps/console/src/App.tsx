@@ -21,6 +21,7 @@ import { ScenesPage } from './pages/scenes/ScenesPage';
 import { SceneDetailPage } from './pages/scenes/SceneDetailPage';
 import { TelemetryPage } from './pages/telemetry/TelemetryPage';
 import { ResourcesPage } from './pages/resources/ResourcesPage';
+import { OtaPage } from './pages/ota/OtaPage';
 
 export default function App() {
   return (
@@ -41,6 +42,7 @@ export default function App() {
           <Route path="devices/:id" element={<DeviceDetailPage />} />
           <Route path="device-groups" element={<DeviceGroupsPage />} />
           <Route path="resources" element={<ResourcesPage />} />
+          <Route path="ota" element={<OtaPage />} />
           <Route path="scenes" element={<ScenesPage />} />
           <Route path="scenes/:id" element={<SceneDetailPage />} />
           <Route path="telemetry" element={<TelemetryPage />} />

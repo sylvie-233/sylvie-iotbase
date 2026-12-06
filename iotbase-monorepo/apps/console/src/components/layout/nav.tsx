@@ -13,6 +13,7 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  UploadCloud,
   Users,
   Webhook,
   Workflow,
@@ -71,6 +72,12 @@ export const navGroups: NavGroup[] = [
         to: '/resources',
         icon: <Library size={16} strokeWidth={1.8} />,
         permission: 'resource:view',
+      },
+      {
+        label: '固件升级',
+        to: '/ota',
+        icon: <UploadCloud size={16} strokeWidth={1.8} />,
+        permission: 'ota:view',
       },
       {
         label: '数字孪生',
@@ -158,6 +165,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/products')) return 'product:view';
   if (pathname.startsWith('/device-groups')) return 'device:view';
   if (pathname.startsWith('/resources')) return 'resource:view';
+  if (pathname.startsWith('/ota')) return 'ota:view';
   if (pathname.startsWith('/scenes')) return 'scene:view';
   if (pathname.startsWith('/telemetry')) return 'telemetry:view';
   if (pathname.startsWith('/devices')) return 'device:view';
@@ -177,6 +185,7 @@ export const pageTitles: Record<string, string> = {
   '/devices': '设备管理',
   '/device-groups': '设备分组',
   '/resources': '资源库',
+  '/ota': '固件升级',
   '/scenes': '数字孪生',
   '/telemetry': '时序数据',
   '/alarms': '告警中心',

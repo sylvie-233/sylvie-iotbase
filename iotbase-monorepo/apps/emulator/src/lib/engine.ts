@@ -36,6 +36,7 @@ interface Connection {
 class EmulatorEngine {
   private conns = new Map<string, Connection>();
   private reportTimers = new Map<string, number>();
+  private otaTimers = new Map<string, Array<ReturnType<typeof setTimeout>>>();
 
   private device(key: string): VirtualDevice | undefined {
     return useEmulatorStore.getState().devices.find((item) => item.key === key);
@@ -110,7 +111,10 @@ class EmulatorEngine {
       });
       this.log(key, 'sys', 'connect', 'MQTT 已连接，开始周期上报');
       const base = this.base(current);
-      void client.subscribe([`${base}/property/set`, `${base}/service/+/call`], { qos: 1 });
+      void client.subscribe(
+        [`${base}/property/set`, `${base}/service/+/call`, `${base}/ota/upgrade`],
+        { qos: 1 },
+      );
       if (conn.timer) clearInterval(conn.timer);
       this.reportNow(key);
       conn.timer = setInterval(
@@ -158,6 +162,8 @@ class EmulatorEngine {
       clearTimeout(pending);
       this.reportTimers.delete(key);
     }
+    for (const timer of this.otaTimers.get(key) ?? []) clearTimeout(timer);
+    this.otaTimers.delete(key);
     // 不要 removeAllListeners：会连带移除 mqtt.js 内部监听，导致其状态不同步/抛未捕获 error
     conn.client.end(true);
     this.conns.delete(key);
@@ -214,7 +220,10 @@ class EmulatorEngine {
     this.scheduleReport(key, 450);
   }
 
-  private genericReport(device: VirtualDevice, state: Record<string, unknown>): Record<string, unknown> {
+  private genericReport(
+    device: VirtualDevice,
+    state: Record<string, unknown>,
+  ): Record<string, unknown> {
     const params: Record<string, unknown> = {};
     for (const property of device.model.properties) {
       params[property.identifier] = state[property.identifier] ?? null;
@@ -222,7 +231,10 @@ class EmulatorEngine {
     return params;
   }
 
-  private genericPatch(device: VirtualDevice, params: Record<string, unknown>): Record<string, unknown> {
+  private genericPatch(
+    device: VirtualDevice,
+    params: Record<string, unknown>,
+  ): Record<string, unknown> {
     const patch: Record<string, unknown> = {};
     for (const property of device.model.properties) {
       if (!(property.identifier in params)) continue;
@@ -271,7 +283,71 @@ class EmulatorEngine {
       const params = cleanParams(bodyParams(body));
       this.log(key, 'in', topic, `服务调用 ${serviceId} ${compact(params)}`);
       this.applyServiceCall(key, device, serviceId, body, params);
+      return;
     }
+    if (topic === `${base}/ota/upgrade`) {
+      this.applyOtaUpgrade(key, device, body);
+    }
+  }
+
+  /** 模拟 OTA：接收升级通知后按下载 / 安装阶段上报进度，最终升级成功 */
+  private applyOtaUpgrade(key: string, device: VirtualDevice, body: Record<string, unknown>): void {
+    const existing = this.otaTimers.get(key);
+    if (existing) {
+      for (const timer of existing) clearTimeout(timer);
+      this.otaTimers.delete(key);
+    }
+
+    const taskId = Number(body.taskId);
+    const taskDeviceId = Number(body.taskDeviceId);
+    const version = String(body.version ?? '');
+    const rollback = Boolean(body.rollback);
+    if (!Number.isInteger(taskId) || !version) {
+      this.log(key, 'in', 'ota', '收到无效的升级通知');
+      return;
+    }
+    this.log(
+      key,
+      'in',
+      `${this.base(device)}/ota/upgrade`,
+      `${rollback ? '回滚' : '升级'}固件 v${version}（任务 #${taskId}）`,
+    );
+
+    const report = (
+      status: 'downloading' | 'installing' | 'success' | 'failed',
+      progress: number,
+      error?: string,
+    ) => {
+      this.publish(
+        key,
+        `${this.base(device)}/ota/progress`,
+        {
+          taskId,
+          taskDeviceId: Number.isInteger(taskDeviceId) ? taskDeviceId : undefined,
+          status,
+          progress,
+          version,
+          error: error ?? null,
+          ts: Date.now(),
+        },
+        `OTA ${status} ${progress}%`,
+      );
+    };
+
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const schedule = (delay: number, run: () => void) => {
+      timers.push(setTimeout(run, delay));
+    };
+
+    schedule(800, () => report('downloading', 10));
+    schedule(2200, () => report('downloading', 55));
+    schedule(3600, () => report('installing', 80));
+    schedule(5200, () => {
+      report('success', 100);
+      this.log(key, 'sys', 'ota', `固件已${rollback ? '回滚' : '升级'}到 v${version}`);
+      this.otaTimers.delete(key);
+    });
+    this.otaTimers.set(key, timers);
   }
 
   private applyPropertySet(

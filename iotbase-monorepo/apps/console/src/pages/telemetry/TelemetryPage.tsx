@@ -13,9 +13,11 @@ import type {
   DeviceItem,
   Paginated,
   ProductDetail,
+  TelemetryRankingItem,
   TelemetrySeries,
   ThingModel,
 } from '@iotbase/types';
+import type { TelemetryLine } from '@/components/telemetry/TelemetryChart';
 import { downloadFile, fetcher } from '@/lib/api';
 import { EmptyState } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
@@ -51,6 +53,42 @@ function formatValue(value: unknown): string {
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
+
+interface TelemetryRankingResult {
+  identifier: string;
+  name: string;
+  dataType: string;
+  unit: string | null;
+  aggregate: 'avg' | 'max' | 'min' | 'sum';
+  startTime: string;
+  endTime: string;
+  items: TelemetryRankingItem[];
+}
+
+const AGGREGATES = [
+  { key: 'avg', label: '平均值' },
+  { key: 'max', label: '最大值' },
+  { key: 'min', label: '最小值' },
+  { key: 'sum', label: '合计' },
+] as const;
+
+type RankingAggregate = (typeof AGGREGATES)[number]['key'];
+
+const STATUS_DOT: Record<string, string> = {
+  online: 'bg-teal-500',
+  offline: 'bg-slate-400',
+  inactive: 'bg-amber-500',
+  disabled: 'bg-coral-500',
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  online: '在线',
+  offline: '离线',
+  inactive: '未激活',
+  disabled: '已停用',
+};
+
+const COMPARE_LIMIT = 6;
 
 function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -184,6 +222,96 @@ export function TelemetryPage() {
       avg: values.reduce((sum, value) => sum + value, 0) / values.length,
     };
   }, [points]);
+
+  const chartLines = useMemo<TelemetryLine[]>(
+    () => [{ name: selected?.name ?? (identifier || '数值'), points: series?.points ?? [] }],
+    [selected?.name, identifier, series],
+  );
+
+  // 同产品排行：按当前属性与时间范围聚合后取 Top 10
+  const [rankingAggregate, setRankingAggregate] = useState<RankingAggregate>('avg');
+  const rankingKey =
+    device && identifier && numeric
+      ? `/telemetry/ranking?${new URLSearchParams({
+          productId: String(device.productId),
+          identifier,
+          aggregate: rankingAggregate,
+          startTime: toIsoDateTime(anchor - rangeMeta.ms),
+          endTime: toIsoDateTime(anchor),
+          limit: '10',
+        }).toString()}`
+      : null;
+  const {
+    data: ranking,
+    isLoading: rankingLoading,
+    error: rankingError,
+  } = useSWR<TelemetryRankingResult>(rankingKey, fetcher, { refreshInterval: 60_000 });
+
+  const [compareIds, setCompareIds] = useState<number[]>([]);
+  useEffect(() => {
+    setCompareIds([]);
+  }, [device?.productId, identifier]);
+
+  function toggleCompare(pk: number): void {
+    if (!compareIds.includes(pk) && compareIds.length >= COMPARE_LIMIT) {
+      toast(`最多同时对比 ${COMPARE_LIMIT} 台设备`, 'error');
+      return;
+    }
+    setCompareIds((current) =>
+      current.includes(pk) ? current.filter((id) => id !== pk) : [...current, pk],
+    );
+  }
+
+  const compareKey =
+    compareIds.length > 0 && identifier && numeric
+      ? ([
+          'compare',
+          compareIds.join(','),
+          identifier,
+          String(anchor - rangeMeta.ms),
+          String(anchor),
+          rangeMeta.interval,
+        ] as const)
+      : null;
+  const {
+    data: compareSeries,
+    isLoading: compareLoading,
+    error: compareError,
+  } = useSWR<TelemetrySeries[]>(
+    compareKey,
+    async ([, ids, ident, startMs, endMs, interval]) => {
+      const params = new URLSearchParams({
+        identifier: String(ident),
+        startTime: toIsoDateTime(Number(startMs)),
+        endTime: toIsoDateTime(Number(endMs)),
+        interval: String(interval),
+        aggregate: 'avg',
+      });
+      return Promise.all(
+        String(ids)
+          .split(',')
+          .filter(Boolean)
+          .map((id) => fetcher<TelemetrySeries>(`/devices/${id}/telemetry?${params.toString()}`)),
+      );
+    },
+    { revalidateOnFocus: false },
+  );
+
+  const deviceNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const item of ranking?.items ?? []) map.set(item.devicePk, item.deviceName);
+    if (device) map.set(device.id, device.deviceName);
+    return map;
+  }, [ranking, device]);
+
+  const compareLines = useMemo<TelemetryLine[]>(
+    () =>
+      (compareSeries ?? []).map((item, index) => ({
+        name: deviceNameMap.get(compareIds[index]!) ?? item.deviceId,
+        points: item.points,
+      })),
+    [compareSeries, compareIds, deviceNameMap],
+  );
 
   const [tablePage, setTablePage] = useState(1);
   useEffect(() => {
@@ -461,7 +589,11 @@ export function TelemetryPage() {
                   </p>
                 </div>
               ) : mode === 'chart' ? (
-                <TelemetryChart series={series} unit={selected?.specs?.unit ?? null} height={320} />
+                <TelemetryChart
+                  lines={chartLines}
+                  unit={selected?.specs?.unit ?? null}
+                  height={320}
+                />
               ) : (
                 <>
                   <div className="overflow-x-auto">
@@ -512,11 +644,134 @@ export function TelemetryPage() {
         )}
       </div>
 
+      {device && identifier && numeric && (
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <div className="panel-title">同产品设备排行</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {selected?.name} · {rangeMeta.label} ·{' '}
+                {AGGREGATES.find((item) => item.key === rankingAggregate)?.label}
+              </div>
+            </div>
+            <select
+              className="input h-7 w-[110px] text-[12px]"
+              value={rankingAggregate}
+              onChange={(event) => setRankingAggregate(event.target.value as RankingAggregate)}
+              aria-label="排行聚合方式"
+            >
+              {AGGREGATES.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {rankingError ? (
+            <div className="px-4 py-6 text-center text-[12px] text-coral-600">
+              排行加载失败：{rankingError.message}
+            </div>
+          ) : rankingLoading && !ranking ? (
+            <div className="px-4 py-6 text-center text-[12px] text-slate-400">正在计算排行…</div>
+          ) : (ranking?.items.length ?? 0) === 0 ? (
+            <div className="px-4 py-6 text-center text-[12px] text-slate-400">
+              所选区间内还没有设备上报该属性。
+            </div>
+          ) : (
+            <ul className="divide-y divide-mist-100">
+              {ranking!.items.map((item, index) => {
+                const checked = compareIds.includes(item.devicePk);
+                return (
+                  <li
+                    key={`${item.devicePk}-${item.deviceId}`}
+                    className="flex items-center gap-3 px-4 py-2.5"
+                  >
+                    <span className="data-num w-6 text-center text-[12px] text-slate-400">
+                      {index + 1}
+                    </span>
+                    <span
+                      className={clsx(
+                        'status-dot shrink-0',
+                        STATUS_DOT[item.status] ?? 'bg-slate-400',
+                      )}
+                      title={STATUS_LABEL[item.status] ?? item.status}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] text-ink-900">{item.deviceName}</div>
+                      <div className="truncate font-mono text-[11px] text-slate-400">
+                        {item.deviceId} · {STATUS_LABEL[item.status] ?? item.status}
+                      </div>
+                    </div>
+                    <span className="data-num shrink-0 text-[13px] text-ink-900">
+                      {item.value.toFixed(2)}
+                      {ranking?.unit && (
+                        <span className="ml-1 text-[11px] font-normal text-slate-400">
+                          {ranking.unit}
+                        </span>
+                      )}
+                    </span>
+                    <button
+                      className={clsx(
+                        'h-7 shrink-0 rounded-xs border px-2 text-[11px] transition-colors',
+                        checked
+                          ? 'border-teal-500 bg-teal-50 text-teal-700'
+                          : 'border-mist-200 text-slate-600 hover:border-mist-300',
+                      )}
+                      onClick={() => toggleCompare(item.devicePk)}
+                    >
+                      {checked ? '已选对比' : '加入对比'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {compareIds.length > 0 && (
+        <div className="panel">
+          <div className="panel-head">
+            <div>
+              <div className="panel-title">多设备对比</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {selected?.name} · 已选 {compareIds.length} 台 · 按 {rangeMeta.interval} 平均聚合
+              </div>
+            </div>
+            <button className="btn btn-ghost h-7" onClick={() => setCompareIds([])}>
+              清空
+            </button>
+          </div>
+          <div className="px-4 pb-4 pt-3">
+            {compareError ? (
+              <div className="py-8 text-center text-[12px] text-coral-600">
+                对比数据加载失败：{compareError.message}
+              </div>
+            ) : compareLoading && !compareSeries ? (
+              <div className="flex h-[300px] items-center justify-center text-[12px] text-slate-400">
+                正在加载对比曲线…
+              </div>
+            ) : compareLines.length === 0 ? (
+              <div className="flex h-[300px] items-center justify-center text-[12px] text-slate-400">
+                所选设备在区间内暂无数据
+              </div>
+            ) : (
+              <TelemetryChart
+                lines={compareLines}
+                unit={selected?.specs?.unit ?? null}
+                height={300}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex items-start gap-2 rounded-xs border border-mist-200 bg-white px-4 py-3 text-[11.5px] text-slate-500">
         <BarChart3 size={14} className="mt-0.5 shrink-0 text-slate-400" />
         <p className="leading-relaxed">
           曲线按所选区间自动降采样（平均值），原始数据最多返回 2000 条，CSV 导出最多 5000 条；数据保留时长由
-          TDengine 保留策略控制。需要多设备对比或同产品聚合排行时，可在后续能力中扩展。
+          TDengine 保留策略控制。排行与对比最多展示 10 台设备的聚合结果，可同时对比 6 台。
         </p>
       </div>
     </div>

@@ -189,6 +189,27 @@ export const telemetrySeriesSchema = apiResponseSchema(
   }),
 );
 
+export const telemetryRankingSchema = apiResponseSchema(
+  z.object({
+    identifier: z.string(),
+    name: z.string(),
+    dataType: z.string(),
+    unit: z.string().nullable(),
+    aggregate: z.enum(['avg', 'max', 'min', 'sum']),
+    startTime: z.string(),
+    endTime: z.string(),
+    items: z.array(
+      z.object({
+        devicePk: z.number(),
+        deviceId: z.string(),
+        deviceName: z.string(),
+        status: z.string(),
+        value: z.number(),
+      }),
+    ),
+  }),
+);
+
 export const latestTelemetrySchema = apiResponseSchema(
   z.object({
     items: z.array(

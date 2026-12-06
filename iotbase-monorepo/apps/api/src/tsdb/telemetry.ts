@@ -242,6 +242,54 @@ export async function queryTelemetrySeries(query: SeriesQuery): Promise<Telemetr
   };
 }
 
+const RANKING_AGGREGATES = new Set(['avg', 'max', 'min', 'sum']);
+
+export interface RankingQuery {
+  productKey: string;
+  identifier: string;
+  startTime: number;
+  endTime: number;
+  /** 聚合方式，默认 avg；仅支持 avg / max / min / sum */
+  aggregate?: string;
+  /** 返回前 N 台设备，默认 10，最大 50 */
+  limit?: number;
+}
+
+/** 同产品设备按属性聚合值排行（超级表按 product_key + identifier 标签过滤后按设备分组） */
+export function buildRankingSql(query: RankingQuery): string {
+  const fn = (
+    query.aggregate && RANKING_AGGREGATES.has(query.aggregate) ? query.aggregate : 'avg'
+  ).toUpperCase();
+  const limit = Math.min(Math.max(query.limit ?? 10, 1), 50);
+  const start = tsdbString(formatDateTimeMs(query.startTime));
+  const end = tsdbString(formatDateTimeMs(query.endTime));
+  return `SELECT device_id AS device_id, ${fn}(val) AS agg FROM ${DB()}.telemetry WHERE product_key = ${tsdbString(
+    query.productKey,
+  )} AND identifier = ${tsdbString(query.identifier)} AND ts >= ${start} AND ts <= ${end} GROUP BY device_id ORDER BY agg DESC LIMIT ${limit}`;
+}
+
+export interface RankingRow {
+  deviceId: string;
+  value: number;
+}
+
+export async function queryTelemetryRanking(query: RankingQuery): Promise<RankingRow[]> {
+  try {
+    const rows = await tsdb.query<{ device_id: unknown; agg: unknown }>(buildRankingSql(query));
+    return rows
+      .map((row) => ({
+        deviceId: String(row.device_id ?? ''),
+        value: Number(row.agg),
+      }))
+      .filter((row) => row.deviceId.length > 0 && Number.isFinite(row.value));
+  } catch (error) {
+    if (error instanceof TsdbError && /not exist|does not exist/i.test(error.message)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
 export interface EventQuery {
   deviceId: string;
   eventId?: string;

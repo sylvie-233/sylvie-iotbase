@@ -102,6 +102,11 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
     { refreshInterval: 60_000, revalidateOnFocus: false },
   );
 
+  const chartLines = useMemo(
+    () => [{ name: selected?.name ?? '数值', points: series?.points ?? [] }],
+    [selected?.name, series],
+  );
+
   const [exporting, setExporting] = useState(false);
 
   async function handleExport(): Promise<void> {
@@ -256,7 +261,7 @@ export function TelemetryPanel({ device }: { device: DeviceItem }) {
               </p>
             </div>
           ) : (
-            <TelemetryChart series={series} unit={selected?.specs?.unit ?? null} />
+            <TelemetryChart lines={chartLines} unit={selected?.specs?.unit ?? null} />
           )}
         </div>
       )}

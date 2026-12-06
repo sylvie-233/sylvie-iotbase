@@ -8,11 +8,16 @@ import {
   deviceEventSchema,
   latestTelemetrySchema,
   paginatedSchema,
+  telemetryRankingSchema,
   telemetrySeriesSchema,
 } from '../schemas/models.js';
 import { deviceService } from '../services/device.service.js';
 import { productService } from '../services/product.service.js';
-import { queryDeviceEvents, queryTelemetrySeries } from '../tsdb/telemetry.js';
+import {
+  queryDeviceEvents,
+  queryTelemetryRanking,
+  queryTelemetrySeries,
+} from '../tsdb/telemetry.js';
 import { toCsv } from '../utils/csv.js';
 import { notFound, badRequest } from '../utils/errors.js';
 import { apiResponseSchema, ErrorResponses, okBody } from '../utils/response.js';
@@ -75,6 +80,17 @@ const exportQuerySchema = z.object({
   endTime: z.string().optional(),
 });
 
+const rankingQuerySchema = z.object({
+  productId: z.coerce.number().int().positive(),
+  identifier: z.string().min(1),
+  startTime: z.string().optional(),
+  endTime: z.string().optional(),
+  aggregate: z.enum(['avg', 'max', 'min', 'sum']).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+const NUMERIC_TYPES = new Set(['int', 'float', 'double', 'bool']);
+
 const EVENT_RANGE_MS: Record<'1h' | '24h' | '7d' | '30d', number> = {
   '1h': 3600_000,
   '24h': 24 * 3600_000,
@@ -112,6 +128,23 @@ const exportRoute = createRoute({
     200: {
       description: 'CSV 文件',
       content: { 'text/csv': { schema: z.string() } },
+    },
+    ...ErrorResponses,
+  },
+});
+
+const rankingRoute = createRoute({
+  method: 'get',
+  path: '/api/telemetry/ranking',
+  tags: ['时序数据'],
+  summary: '同产品设备按属性聚合值排行（Top N）',
+  security: [{ Bearer: [] }],
+  middleware: [requirePermission(Permissions.TELEMETRY_VIEW)] as const,
+  request: { query: rankingQuerySchema },
+  responses: {
+    200: {
+      description: '设备排行',
+      content: { 'application/json': { schema: telemetryRankingSchema } },
     },
     ...ErrorResponses,
   },
@@ -222,6 +255,59 @@ export function registerTelemetryRoutes(app: App): void {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${filename}"`,
     });
+  });
+
+  app.openapi(rankingRoute, async (c) => {
+    const query = c.req.valid('query');
+    const product = await productService.get(query.productId);
+    const model = await productService.getThingModel(product.id);
+    const property = model.properties.find((item) => item.identifier === query.identifier);
+    if (!property) throw notFound('物模型中不存在该属性');
+    if (!NUMERIC_TYPES.has(property.dataType)) {
+      throw badRequest('仅支持数值属性排行');
+    }
+
+    const end = parseTime(query.endTime, Date.now());
+    const start = parseTime(query.startTime, end - 24 * 3600_000);
+    if (end <= start) throw badRequest('结束时间必须晚于开始时间');
+
+    const aggregate = query.aggregate ?? 'avg';
+    const rows = await queryTelemetryRanking({
+      productKey: product.productKey,
+      identifier: property.identifier,
+      startTime: start,
+      endTime: end,
+      aggregate,
+      limit: query.limit ?? 10,
+    });
+
+    // TDengine 只返回 device_id，设备名称与状态从 MySQL 补齐
+    const devices = await deviceService.exportDevices({ productId: product.id });
+    const byDeviceId = new Map(devices.map((device) => [device.deviceId, device]));
+    const items = rows.map((row) => {
+      const device = byDeviceId.get(row.deviceId);
+      return {
+        devicePk: device?.id ?? 0,
+        deviceId: row.deviceId,
+        deviceName: device?.deviceName ?? row.deviceId,
+        status: device?.status ?? 'offline',
+        value: row.value,
+      };
+    });
+
+    return c.json(
+      okBody({
+        identifier: property.identifier,
+        name: property.name,
+        dataType: property.dataType,
+        unit: property.specs?.unit ?? null,
+        aggregate,
+        startTime: new Date(start).toISOString(),
+        endTime: new Date(end).toISOString(),
+        items,
+      }),
+      200,
+    );
   });
 
   app.openapi(latestRoute, async (c) => {

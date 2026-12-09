@@ -31,6 +31,9 @@ export const Permissions = {
 
   REPORT_VIEW: 'report:view',
 
+  WEBHOOK_VIEW: 'webhook:view',
+  WEBHOOK_MANAGE: 'webhook:manage',
+
   ALARM_VIEW: 'alarm:view',
   ALARM_MANAGE: 'alarm:manage',
 

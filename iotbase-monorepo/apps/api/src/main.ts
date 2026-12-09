@@ -29,6 +29,7 @@ import { registerReportRoutes } from './routes/report.routes.js';
 import { registerResourceRoutes } from './routes/resource.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
+import { registerWebhookRoutes } from './routes/webhook.routes.js';
 import { registerUserRoutes } from './routes/users.routes.js';
 import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerSceneRoutes } from './routes/scene.routes.js';
@@ -39,6 +40,7 @@ import { aiMcpService } from './services/ai-mcp.service.js';
 import { mqBridgeService } from './services/mq-bridge.service.js';
 import { otaService } from './services/ota.service.js';
 import { streamService } from './services/stream.service.js';
+import { webhookService } from './services/webhook.service.js';
 import { startRuleQueue, stopRuleQueue } from './queues/rule.queue.js';
 import { ensureTsdbSchema } from './tsdb/telemetry.js';
 import { logger } from './utils/logger.js';
@@ -71,6 +73,7 @@ async function main(): Promise<void> {
   registerDeviceGroupRoutes(app);
   registerCommandRoutes(app);
   registerTelemetryRoutes(app);
+  registerWebhookRoutes(app);
   registerOtaRoutes(app);
   registerAlarmRoutes(app);
   registerNotifyChannelRoutes(app);
@@ -102,6 +105,7 @@ async function main(): Promise<void> {
   startRuleQueue((data) => alarmService.executeQueued(data));
   startBackgroundJobs();
   streamService.init();
+  webhookService.init();
 
   const shutdown = async (signal: string) => {
     logger.info(`收到 ${signal}，正在关闭服务...`);

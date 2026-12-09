@@ -86,8 +86,14 @@ function normalizeTs(ts: number): string {
   return formatDateTimeMs(value);
 }
 
-/** 批量写入遥测（同一上报的多属性合并为一条 INSERT） */
-export function buildTelemetryInsertStatements(items: TelemetryWriteItem[]): {
+/**
+ * 批量写入遥测（同一上报的多属性合并为一条 INSERT）。
+ * `preserveTimestamp` 用于历史数据回填：不做 ±7 天时钟偏差修正，保留 CSV 原始时间。
+ */
+export function buildTelemetryInsertStatements(
+  items: TelemetryWriteItem[],
+  options: { preserveTimestamp?: boolean } = {},
+): {
   statements: string[];
   written: number;
 } {
@@ -99,11 +105,12 @@ export function buildTelemetryInsertStatements(items: TelemetryWriteItem[]): {
     const table = telemetryTableName(item.deviceId, item.identifier);
     const value = coerced.value === null ? 'NULL' : String(coerced.value);
     const strValue = coerced.strValue === null ? 'NULL' : tsdbString(coerced.strValue);
+    const ts = options.preserveTimestamp ? formatDateTimeMs(item.ts) : normalizeTs(item.ts);
     clauses.push(
       `${DB()}.${table} USING ${DB()}.telemetry TAGS (${tsdbString(item.deviceId)}, ${tsdbString(
         item.productKey,
       )}, ${tsdbString(item.identifier)}, ${tsdbString(coerced.dataType)}) VALUES (${tsdbString(
-        normalizeTs(item.ts),
+        ts,
       )}, ${value}, ${strValue})`,
     );
     written++;
@@ -117,8 +124,11 @@ export function buildTelemetryInsertStatements(items: TelemetryWriteItem[]): {
 }
 
 /** 写入遥测并返回成功解析的条数 */
-export async function insertTelemetryBatch(items: TelemetryWriteItem[]): Promise<number> {
-  const { statements, written } = buildTelemetryInsertStatements(items);
+export async function insertTelemetryBatch(
+  items: TelemetryWriteItem[],
+  options: { preserveTimestamp?: boolean } = {},
+): Promise<number> {
+  const { statements, written } = buildTelemetryInsertStatements(items, options);
   for (const statement of statements) {
     await tsdb.exec(statement);
   }

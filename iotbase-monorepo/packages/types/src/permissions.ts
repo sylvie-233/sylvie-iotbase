@@ -27,6 +27,7 @@ export const Permissions = {
   AI_MANAGE: 'ai:manage',
 
   TELEMETRY_VIEW: 'telemetry:view',
+  TELEMETRY_IMPORT: 'telemetry:import',
 
   ALARM_VIEW: 'alarm:view',
   ALARM_MANAGE: 'alarm:manage',

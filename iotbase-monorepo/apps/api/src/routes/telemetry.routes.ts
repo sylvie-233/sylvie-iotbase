@@ -13,6 +13,7 @@ import {
 } from '../schemas/models.js';
 import { deviceService } from '../services/device.service.js';
 import { productService } from '../services/product.service.js';
+import { telemetryImportService } from '../services/telemetry-import.service.js';
 import {
   queryDeviceEvents,
   queryTelemetryRanking,
@@ -350,5 +351,20 @@ export function registerTelemetryRoutes(app: App): void {
     }
 
     return c.json(okBody({ items, updatedAt: shadow.updatedAt }), 200);
+  });
+
+  // 历史数据回填使用 multipart/form-data，独立于 OpenAPI JSON 声明
+  app.post('/api/telemetry/import', requirePermission(Permissions.TELEMETRY_IMPORT), async (c) => {
+    const body = (await c.req.parseBody()) as Record<string, unknown>;
+    const file = body.file as
+      { arrayBuffer: () => Promise<ArrayBuffer>; size?: number; name?: string } | undefined;
+    if (!file || typeof file.arrayBuffer !== 'function') throw badRequest('请上传 CSV 文件');
+    if (typeof file.size === 'number' && file.size > 10 * 1024 * 1024) {
+      throw badRequest('CSV 文件不能超过 10MB');
+    }
+    const buffer = Buffer.from(await file.arrayBuffer());
+    if (buffer.length > 10 * 1024 * 1024) throw badRequest('CSV 文件不能超过 10MB');
+    const result = await telemetryImportService.importCsv(buffer);
+    return c.json(okBody(result, '导入完成'), 200);
   });
 }

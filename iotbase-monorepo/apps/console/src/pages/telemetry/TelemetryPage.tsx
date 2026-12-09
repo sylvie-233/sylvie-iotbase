@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Table2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -23,9 +24,11 @@ import type {
 import type { TelemetryLine } from '@/components/telemetry/TelemetryChart';
 import { downloadFile, fetcher } from '@/lib/api';
 import { useBranding } from '@/hooks/useBranding';
+import { usePermission } from '@/components/auth/AuthProvider';
 import { EmptyState } from '@/components/ui/Badge';
 import { Pagination } from '@/components/ui/Pagination';
 import { TelemetryChart } from '@/components/telemetry/TelemetryChart';
+import { TelemetryImportModal } from '@/components/telemetry/TelemetryImportModal';
 import { toast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 
@@ -168,6 +171,7 @@ export function TelemetryPage() {
   const aggregateParam = searchParams.get('aggregate');
   const intervalParamRaw = searchParams.get('interval');
   const branding = useBranding();
+  const canImport = usePermission()('telemetry:import');
   const defaultRange: RangeKey = isRangeKey(branding.telemetryDefaultRange)
     ? branding.telemetryDefaultRange
     : '1h';
@@ -498,6 +502,8 @@ export function TelemetryPage() {
     setParams({ keyword: searchInput.trim() || null, device: null, identifier: null });
   }
 
+  const [importOpen, setImportOpen] = useState(false);
+
   const totalDevices = devicesData?.total ?? devices.length;
   const deviceTruncated = totalDevices > devices.length;
 
@@ -525,6 +531,16 @@ export function TelemetryPage() {
               设备详情
               <ExternalLink size={13} className="text-slate-400" />
             </Link>
+          )}
+          {canImport && (
+            <button
+              className="btn btn-ghost"
+              onClick={() => setImportOpen(true)}
+              title="批量导入历史遥测 CSV（不回放告警）"
+            >
+              <Upload size={14} />
+              导入历史数据
+            </button>
           )}
           <button
             className="btn btn-ghost"
@@ -1070,6 +1086,14 @@ export function TelemetryPage() {
           保留策略控制。排行与对比最多展示 10 台设备的聚合结果，可同时对比 6 台。
         </p>
       </div>
+
+      <TelemetryImportModal
+        open={importOpen}
+        defaultDeviceId={device?.deviceId}
+        defaultIdentifier={selected?.identifier}
+        onClose={() => setImportOpen(false)}
+        onImported={() => void refreshAll()}
+      />
     </div>
   );
 }

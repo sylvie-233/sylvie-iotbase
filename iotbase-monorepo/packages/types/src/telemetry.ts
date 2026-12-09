@@ -16,6 +16,28 @@ export interface TelemetrySeries {
   points: TelemetryPoint[];
 }
 
+/** 历史遥测导入的单行错误 */
+export interface TelemetryImportError {
+  /** CSV 原始行号（含表头） */
+  row: number;
+  message: string;
+}
+
+/** 历史遥测 CSV 导入结果 */
+export interface TelemetryImportResult {
+  /** 非空数据行总数 */
+  total: number;
+  imported: number;
+  failed: number;
+  /** 相同设备 + 属性 + 时间的重复行（后出现的覆盖先出现的） */
+  duplicates: number;
+  /** 涉及设备数 */
+  devices: number;
+  errors: TelemetryImportError[];
+  startedAt: string;
+  finishedAt: string;
+}
+
 export interface LatestTelemetryItem {
   identifier: string;
   name: string;

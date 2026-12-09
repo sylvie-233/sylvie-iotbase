@@ -183,6 +183,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 系统参数 `sys_config`（键值 JSON）：类型化定义在 `apps/api/src/config/settings.ts`（分组 / 类型 / 默认值 / 校验）；`configService.list()` 合并注册表与数据库行（缺失时返回默认值），`GET/PUT /api/system/configs`，权限点 `system:manage`。设置页按类型渲染开关 / 下拉 / 数字 / 文本 / JSON，并支持恢复默认。
 - 品牌与功能开关通过公开接口 `GET /api/system/branding`（加入 auth 的 `PUBLIC_PATHS`）提供给登录页、侧栏与文档标题；控制台 `useBranding()` 每 60 秒刷新。`feature.emulator_enabled` 控制模拟器入口，`telemetry.default_range` 控制全局时序页默认区间。
 - 运营报表 `GET /api/reports/operation`（权限 `report:view`）：按 `startTime/endTime/productId` 汇总当前设备状态、区间活跃设备（TDengine 中上报过遥测且当前仍存在的设备）、每日遥测 / 事件消息、区间新增告警、级别分布、Top 5 告警设备、30 分钟确认率与平均确认 / 清除耗时；`GET /api/reports/export` 导出同一份 CSV。控制台 `/reports` 支持近 7/30 天、本月、上月与自定义范围（≤366 天）。
+- Webhook：`sys_webhook` 保存 URL / 加密密钥 / 订阅事件 / 启用，`sys_webhook_delivery` 保存每次投递；`POST /api/webhooks` 等 CRUD、`POST /{id}/test` 与 `GET /api/webhooks/deliveries`，权限 `webhook:view/manage`。`webhook.service.init()` 订阅内部事件（设备上下线 / 设备事件 / 属性上报 / 告警 / 指令回执 / OTA 进度），请求体 `{id,event,occurredAt,data}`，可选 `X-IoTBase-Signature: sha256=HMAC-SHA256(secret, body)`，5s 超时 + 最多 3 次尝试；配置缓存 10s，CRUD 后失效。控制台 `/webhooks` 管理配置、测试与投递记录。
 - OpenAPI 文档 `/api/docs`（Scalar），JSON `/api/openapi.json`；新增路由后无需额外维护文档。外部系统通过 `/api/auth/login` 获取 JWT 调用开放接口。
 
 ## 设备模拟器（apps/emulator）

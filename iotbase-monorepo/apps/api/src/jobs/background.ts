@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { events, PlatformEvents } from '../events/bus.js';
 import { sqlExpireStaleCommands } from '../sql/command.sql.js';
 import { sqlSelectStaleOnlineDevices, type DeviceRow } from '../sql/device.sql.js';
+import { sqlDeleteExpiredSessions } from '../sql/session.sql.js';
 import { configService } from '../services/config.service.js';
 import { deviceService, toDeviceItem } from '../services/device.service.js';
 import { otaService } from '../services/ota.service.js';
@@ -66,6 +67,20 @@ async function expireCommands(): Promise<void> {
   }
 }
 
+/** 清理 30 天前已过期或已撤销的登录会话 */
+async function cleanupSessions(): Promise<void> {
+  try {
+    const cutoff = formatDateTime(new Date(Date.now() - 30 * 24 * 3600_000));
+    const fragment = sqlDeleteExpiredSessions(cutoff);
+    const result = await db.execute(fragment.sql, fragment.params);
+    if (result.affectedRows > 0) {
+      log.info({ count: result.affectedRows }, '已清理过期登录会话');
+    }
+  } catch (error) {
+    log.warn({ err: error }, '清理登录会话失败');
+  }
+}
+
 /** OTA 设备长时间无进度补偿为超时 */
 async function sweepOta(): Promise<void> {
   if (sweepingOta) return;
@@ -91,6 +106,7 @@ export function startBackgroundJobs(): void {
     setInterval(() => void sweepDevices(), Math.max(2_000, env.jobs.deviceSweepIntervalMs)),
   );
   timers.push(setInterval(() => void sweepOta(), Math.max(10_000, env.ota.sweepIntervalMs)));
+  timers.push(setInterval(() => void cleanupSessions(), 6 * 3600_000));
   log.info(
     {
       deviceSweepIntervalMs: env.jobs.deviceSweepIntervalMs,

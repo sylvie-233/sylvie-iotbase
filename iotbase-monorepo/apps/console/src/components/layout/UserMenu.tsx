@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogOut, KeyRound, ChevronDown, UserRound } from 'lucide-react';
+import { LogOut, KeyRound, ChevronDown, MonitorSmartphone, UserRound } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth';
+import { apiRequest } from '@/lib/api';
 import { ChangePasswordModal } from '@/components/auth/ChangePasswordModal';
+import { SessionsModal } from '@/components/auth/SessionsModal';
 
 export function UserMenu() {
   const user = useAuthStore((state) => state.user);
@@ -10,6 +12,7 @@ export function UserMenu() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,6 +26,17 @@ export function UserMenu() {
 
   const displayName = user?.name ?? '未登录';
   const initial = displayName.slice(0, 1);
+
+  async function handleLogout(): Promise<void> {
+    try {
+      await apiRequest('/auth/logout', { method: 'POST' });
+    } catch {
+      // 即使服务端撤销失败，也清理本地登录态
+    } finally {
+      logout();
+      navigate('/login', { replace: true });
+    }
+  }
 
   return (
     <div className="relative" ref={containerRef}>
@@ -51,9 +65,19 @@ export function UserMenu() {
         >
           <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-slate-400">
             <UserRound size={12} />
-            {user?.isSuperAdmin ? '超级管理员' : user?.roles[0] ?? '成员'}
+            {user?.isSuperAdmin ? '超级管理员' : (user?.roles[0] ?? '成员')}
           </div>
           <div className="my-1 border-t border-mist-100" />
+          <button
+            className="flex w-full items-center gap-2 px-3 py-2 text-[12px] text-ink-900 hover:bg-mist-50"
+            onClick={() => {
+              setOpen(false);
+              setSessionsOpen(true);
+            }}
+          >
+            <MonitorSmartphone size={13} className="text-slate-400" />
+            登录设备
+          </button>
           <button
             className="flex w-full items-center gap-2 px-3 py-2 text-[12px] text-ink-900 hover:bg-mist-50"
             onClick={() => {
@@ -68,8 +92,7 @@ export function UserMenu() {
             className="flex w-full items-center gap-2 px-3 py-2 text-[12px] text-coral-600 hover:bg-mist-50"
             onClick={() => {
               setOpen(false);
-              logout();
-              navigate('/login', { replace: true });
+              void handleLogout();
             }}
           >
             <LogOut size={13} />
@@ -78,6 +101,7 @@ export function UserMenu() {
         </div>
       )}
 
+      <SessionsModal open={sessionsOpen} onClose={() => setSessionsOpen(false)} />
       <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </div>
   );

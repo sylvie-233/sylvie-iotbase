@@ -7,10 +7,7 @@ export const loginSchema = z.object({
 
 export const changePasswordSchema = z.object({
   oldPassword: z.string().min(1, '请输入原密码').max(64),
-  newPassword: z
-    .string()
-    .min(8, '新密码至少 8 位')
-    .max(64, '新密码最多 64 位'),
+  newPassword: z.string().min(8, '新密码至少 8 位').max(64, '新密码最多 64 位'),
 });
 
 const usernameRule = z
@@ -67,6 +64,24 @@ export const userListQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(200).optional(),
   keyword: z.string().optional(),
   status: z.coerce.number().int().min(0).max(1).optional(),
+});
+
+export const userSessionSchema = z.object({
+  id: z.string(),
+  ip: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  createdAt: z.string(),
+  lastSeenAt: z.string(),
+  current: z.boolean(),
+});
+
+export const sessionIdParamSchema = z.object({
+  id: z.string().min(1).max(64),
+});
+
+export const revokeSessionsResultSchema = z.object({
+  revoked: z.number(),
 });
 
 export const auditListQuerySchema = z.object({

@@ -19,6 +19,18 @@ export interface LoginResult {
   user: AuthUser;
 }
 
+/** 当前账号的登录会话（JWT jti） */
+export interface UserSessionItem {
+  id: string;
+  ip: string | null;
+  userAgent: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  /** 是否为当前请求所使用的会话 */
+  current: boolean;
+}
+
 export interface UserRoleBrief {
   id: number;
   code: string;

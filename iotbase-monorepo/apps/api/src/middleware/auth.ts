@@ -54,12 +54,19 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = bearer;
   if (!token) throw unauthorized();
 
-  const userId = await authService.verifyToken(token);
-  if (!userId) throw unauthorized();
+  const tokenInfo = await authService.verifyToken(token);
+  if (!tokenInfo) throw unauthorized();
+  if (tokenInfo.sessionId && (await authService.isSessionRevoked(tokenInfo.sessionId))) {
+    throw unauthorized('登录会话已失效，请重新登录');
+  }
 
-  const user = await authService.getAuthUser(userId);
+  const user = await authService.getAuthUser(tokenInfo.userId);
   if (!user) throw unauthorized('账号不存在或已停用');
 
+  if (tokenInfo.sessionId) {
+    c.set('sessionId', tokenInfo.sessionId);
+    void authService.touchSession(tokenInfo.sessionId);
+  }
   c.set('user', user);
   await next();
 };

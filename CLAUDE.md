@@ -105,7 +105,8 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 - 登录：`POST /api/auth/login`（`username` + `password`），返回 JWT + 用户权限点；默认管理员 `admin / Admin@123456`（初始化 SQL 种子）。
 - 密码使用 Node `scrypt`（`scrypt$salt$hash`）落库，`sys_user.password_hash` 需 `VARCHAR(255)`。
-- JWT 使用 `jose` HS256，有效期由 `JWT_EXPIRES_IN` 控制；`authenticate` 中间件校验后从缓存（60s）加载用户与权限点，停用账号立即无法访问。
+- JWT 使用 `jose` HS256，有效期由 `JWT_EXPIRES_IN` 控制；Token 带 `jti` 并写入 `sys_user_session`（IP / UA / 过期时间），`authenticate` 校验后从缓存（60s）加载用户与权限点，停用账号立即无法访问。
+- 会话管理：`GET /api/auth/sessions`、`DELETE /api/auth/sessions/{id}`、`POST /api/auth/sessions/revoke-others`；撤销写 Redis `auth:session:revoked:{jti}` 并在后续请求返回 401；退出登录撤销当前会话，修改密码撤销其他设备；每 5 分钟最多更新一次 `last_seen_at`，后台每 6 小时清理 30 天前过期/撤销记录。
 - 权限点为 `域:动作` 字符串（见 `packages/types/src/permissions.ts`），路由用 `requirePermission(...codes)` 保护；超级管理员绕过校验。
 - 所有非 GET 请求经 `auditMiddleware` 写入 `sys_audit_log`（敏感字段脱敏），登录成功 / 失败由 AuthService 单独记录。
 - 登录接口按 IP + 用户名限流（10 次 / 5 分钟）。

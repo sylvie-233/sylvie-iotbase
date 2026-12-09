@@ -23,7 +23,7 @@
 - **数字孪生**：平面图上传或直接绘制墙体 / 房间，多楼层切换、设备拖拽、告警与遥测叠加、PNG 导出、只读大屏分享。
 - **AI 助手**：OpenAI 兼容模型配置、Agent / Skill、知识库 BM25 检索、MCP 客户端、开放 MCP Server（API Key）、高风险操作确认与审计。
 - **实时与大盘**：SSE 推送设备上下线、属性、事件、告警与指令回执；TPS、告警趋势、产品排行与中间件健康。
-- **权限与审计**：RBAC 权限点、侧栏按权限过滤、写操作审计、登录限流。
+- **权限与审计**：RBAC 权限点、侧栏按权限过滤、写操作审计、登录限流、登录设备会话查看与撤销。
 - **可观测性**：OpenTelemetry 链路（Tempo）、Prometheus 指标、Grafana 看板与错误告警；规则动作 BullMQ 队列与限流熔断。
 - **一键部署**：Docker Compose 编排 MySQL、Redis、EMQX、TDengine；可选全栈与 Kafka / RabbitMQ / 可观测性 profile。
 

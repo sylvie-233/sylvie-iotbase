@@ -25,6 +25,7 @@ import { registerNotifyChannelRoutes } from './routes/notify-channel.routes.js';
 import { registerObservabilityRoutes } from './routes/observability.routes.js';
 import { registerOtaRoutes } from './routes/ota.routes.js';
 import { registerProductRoutes } from './routes/product.routes.js';
+import { registerReportRoutes } from './routes/report.routes.js';
 import { registerResourceRoutes } from './routes/resource.routes.js';
 import { registerRoleRoutes } from './routes/roles.routes.js';
 import { registerTelemetryRoutes } from './routes/telemetry.routes.js';
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
   registerAlarmRoutes(app);
   registerNotifyChannelRoutes(app);
   registerDashboardRoutes(app);
+  registerReportRoutes(app);
   registerSystemRoutes(app);
   registerSceneRoutes(app);
   registerAiRoutes(app);

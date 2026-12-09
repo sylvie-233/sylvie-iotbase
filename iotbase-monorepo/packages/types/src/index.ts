@@ -12,3 +12,4 @@ export * from './telemetry.js';
 export * from './command.js';
 export * from './alarm.js';
 export * from './dashboard.js';
+export * from './report.js';

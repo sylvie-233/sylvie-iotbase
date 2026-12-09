@@ -29,6 +29,8 @@ export const Permissions = {
   TELEMETRY_VIEW: 'telemetry:view',
   TELEMETRY_IMPORT: 'telemetry:import',
 
+  REPORT_VIEW: 'report:view',
+
   ALARM_VIEW: 'alarm:view',
   ALARM_MANAGE: 'alarm:manage',
 

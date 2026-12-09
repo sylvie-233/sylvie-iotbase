@@ -1,6 +1,6 @@
 import { TsdbError, tsdbIdent, tsdbString } from '@iotbase/tsdb';
 import type { TelemetryAggregate, TelemetryPoint, TelemetrySeries } from '@iotbase/types';
-import { formatDateTimeMs, safeIdentifier } from '@iotbase/utils';
+import { formatDateTime, formatDateTimeMs, safeIdentifier } from '@iotbase/utils';
 import { env } from '../config/env.js';
 import { tsdb } from '../clients.js';
 import { moduleLogger } from '../utils/logger.js';
@@ -296,6 +296,76 @@ export async function queryTelemetryRanking(query: RankingQuery): Promise<Rankin
     if (error instanceof TsdbError && /not exist|does not exist/i.test(error.message)) {
       return [];
     }
+    throw error;
+  }
+}
+
+export interface DailyCountRow {
+  date: string;
+  total: number;
+}
+
+function reportWhere(startTime: number, endTime: number, productKey: string | null): string {
+  const clauses = [
+    `ts >= ${tsdbString(formatDateTimeMs(startTime))}`,
+    `ts <= ${tsdbString(formatDateTimeMs(endTime))}`,
+  ];
+  if (productKey) clauses.push(`product_key = ${tsdbString(productKey)}`);
+  return clauses.join(' AND ');
+}
+
+export function buildDailyCountSql(
+  table: 'telemetry' | 'device_event',
+  startTime: number,
+  endTime: number,
+  productKey: string | null,
+): string {
+  return `SELECT _wstart AS ts, COUNT(*) AS total FROM ${DB()}.${table} WHERE ${reportWhere(
+    startTime,
+    endTime,
+    productKey,
+  )} INTERVAL(1d)`;
+}
+
+/** 报表用：按天统计遥测 / 事件条数 */
+export async function queryDailyCounts(
+  table: 'telemetry' | 'device_event',
+  startTime: number,
+  endTime: number,
+  productKey: string | null,
+): Promise<DailyCountRow[]> {
+  try {
+    const rows = await tsdb.query<{ ts: unknown; total: unknown }>(
+      buildDailyCountSql(table, startTime, endTime, productKey),
+    );
+    return rows
+      .map((row) => ({
+        date: formatDateTime(String(row.ts ?? '')).slice(0, 10),
+        total: Number(row.total) || 0,
+      }))
+      .filter((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.date));
+  } catch (error) {
+    if (error instanceof TsdbError && /not exist|does not exist/i.test(error.message)) return [];
+    throw error;
+  }
+}
+
+/** 报表用：区间内至少上报过一条遥测的设备 deviceId 列表 */
+export async function queryActiveDeviceIds(
+  startTime: number,
+  endTime: number,
+  productKey: string | null,
+): Promise<string[]> {
+  const sql = `SELECT device_id, COUNT(*) AS total FROM ${DB()}.telemetry WHERE ${reportWhere(
+    startTime,
+    endTime,
+    productKey,
+  )} GROUP BY device_id`;
+  try {
+    const rows = await tsdb.query<{ device_id: unknown }>(sql);
+    return rows.map((row) => String(row.device_id ?? '')).filter((deviceId) => deviceId.length > 0);
+  } catch (error) {
+    if (error instanceof TsdbError && /not exist|does not exist/i.test(error.message)) return [];
     throw error;
   }
 }

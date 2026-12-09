@@ -20,6 +20,7 @@ import { RuleDesignerPage } from './pages/alarms/RuleDesignerPage';
 import { ScenesPage } from './pages/scenes/ScenesPage';
 import { SceneDetailPage } from './pages/scenes/SceneDetailPage';
 import { TelemetryPage } from './pages/telemetry/TelemetryPage';
+import { ReportsPage } from './pages/reports/ReportsPage';
 import { ResourcesPage } from './pages/resources/ResourcesPage';
 import { OtaPage } from './pages/ota/OtaPage';
 import { PublicScenePage } from './pages/share/PublicScenePage';
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="scenes" element={<ScenesPage />} />
           <Route path="scenes/:id" element={<SceneDetailPage />} />
           <Route path="telemetry" element={<TelemetryPage />} />
+          <Route path="reports" element={<ReportsPage />} />
           <Route path="alarms" element={<AlarmRecordsPage />} />
           <Route path="alarms/rules" element={<AlarmRulesPage />} />
           <Route path="alarms/designer" element={<RuleDesignerPage />} />

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+  BarChart3,
   BellRing,
   BookOpen,
   Boxes,
@@ -98,6 +99,12 @@ export const navGroups: NavGroup[] = [
         permission: 'telemetry:view',
       },
       {
+        label: '运营报表',
+        to: '/reports',
+        icon: <BarChart3 size={16} strokeWidth={1.8} />,
+        permission: 'report:view',
+      },
+      {
         label: '告警中心',
         to: '/alarms',
         icon: <BellRing size={16} strokeWidth={1.8} />,
@@ -180,6 +187,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/ota')) return 'ota:view';
   if (pathname.startsWith('/scenes')) return 'scene:view';
   if (pathname.startsWith('/telemetry')) return 'telemetry:view';
+  if (pathname.startsWith('/reports')) return 'report:view';
   if (pathname.startsWith('/devices')) return 'device:view';
   if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
   if (pathname.startsWith('/alarms/designer')) return 'alarm:manage';
@@ -201,6 +209,7 @@ export const pageTitles: Record<string, string> = {
   '/ota': '固件升级',
   '/scenes': '数字孪生',
   '/telemetry': '时序数据',
+  '/reports': '运营报表',
   '/alarms': '告警中心',
   '/alarms/rules': '告警规则',
   '/alarms/channels': '通知渠道',

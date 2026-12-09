@@ -7,6 +7,7 @@ import {
   Cpu,
   FolderTree,
   Gauge,
+  KeyRound,
   Library,
   LineChart,
   Map,
@@ -174,6 +175,12 @@ export const navGroups: NavGroup[] = [
     title: '开放集成',
     items: [
       {
+        label: '开放 API Key',
+        to: '/api-keys',
+        icon: <KeyRound size={16} strokeWidth={1.8} />,
+        permission: 'apikey:view',
+      },
+      {
         label: 'Webhook 管理',
         to: '/webhooks',
         icon: <Webhook size={16} strokeWidth={1.8} />,
@@ -194,6 +201,7 @@ export function routePermission(pathname: string): string | undefined {
   if (pathname.startsWith('/scenes')) return 'scene:view';
   if (pathname.startsWith('/telemetry')) return 'telemetry:view';
   if (pathname.startsWith('/reports')) return 'report:view';
+  if (pathname.startsWith('/api-keys')) return 'apikey:view';
   if (pathname.startsWith('/webhooks')) return 'webhook:view';
   if (pathname.startsWith('/devices')) return 'device:view';
   if (pathname.startsWith('/alarms/channels')) return 'alarm:manage';
@@ -218,6 +226,7 @@ export const pageTitles: Record<string, string> = {
   '/telemetry': '时序数据',
   '/reports': '运营报表',
   '/webhooks': 'Webhook 管理',
+  '/api-keys': '开放 API Key',
   '/alarms': '告警中心',
   '/alarms/rules': '告警规则',
   '/alarms/channels': '通知渠道',

@@ -14,6 +14,7 @@ import { startMqttIngest, stopMqttIngest } from './mqtt/ingest.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
 import { registerAiRoutes } from './routes/ai.routes.js';
 import { registerAlarmRoutes } from './routes/alarm.routes.js';
+import { registerApiKeyRoutes } from './routes/api-key.routes.js';
 import { registerAuditRoutes } from './routes/audit.routes.js';
 import { registerCommandRoutes } from './routes/command.routes.js';
 import { registerDashboardRoutes } from './routes/dashboard.routes.js';
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
   registerHealthRoutes(app);
   registerObservabilityRoutes(app);
   registerAuthRoutes(app);
+  registerApiKeyRoutes(app);
   registerUserRoutes(app);
   registerRoleRoutes(app);
   registerAuditRoutes(app);

@@ -1,7 +1,8 @@
 import type { MiddlewareHandler } from 'hono';
 import type { PermissionCode } from '@iotbase/types';
+import { apiKeyService } from '../services/api-key.service.js';
 import { authService } from '../services/auth.service.js';
-import { forbidden, unauthorized } from '../utils/errors.js';
+import { forbidden, tooManyRequests, unauthorized } from '../utils/errors.js';
 import { moduleLogger } from '../utils/logger.js';
 import type { AppEnv } from '../types/context.js';
 
@@ -34,7 +35,23 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
     return;
   }
   const header = c.req.header('authorization') ?? '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const apiKeyHeader = c.req.header('x-api-key')?.trim() ?? '';
+  const apiKey = apiKeyHeader || (bearer.startsWith('iotb_ak_') ? bearer : '');
+  if (apiKey) {
+    const result = await apiKeyService.authenticate(apiKey);
+    if (!result.ok) {
+      if (result.reason === 'quota') {
+        throw tooManyRequests('API Key 调用额度已用完，请稍后重试或调整配额');
+      }
+      throw unauthorized('API Key 无效或已过期');
+    }
+    c.set('user', result.user);
+    await next();
+    return;
+  }
+
+  const token = bearer;
   if (!token) throw unauthorized();
 
   const userId = await authService.verifyToken(token);

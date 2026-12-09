@@ -34,6 +34,9 @@ export const Permissions = {
   WEBHOOK_VIEW: 'webhook:view',
   WEBHOOK_MANAGE: 'webhook:manage',
 
+  APIKEY_VIEW: 'apikey:view',
+  APIKEY_MANAGE: 'apikey:manage',
+
   ALARM_VIEW: 'alarm:view',
   ALARM_MANAGE: 'alarm:manage',
 

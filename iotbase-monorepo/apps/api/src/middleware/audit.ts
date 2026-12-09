@@ -92,7 +92,7 @@ export const auditMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   const resourceId = segments[2] ?? null;
 
   void auditService.record({
-    userId: user?.id ?? null,
+    userId: user && user.id > 0 ? user.id : null,
     username: user?.username ?? null,
     action: resolveAction(method, path),
     resource,

@@ -32,7 +32,9 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
 }
 
 function buildUrl(path: string, query?: RequestOptions['query']): string {
-  const url = path.startsWith('/api') ? path : `/api${path.startsWith('/') ? '' : '/'}${path}`;
+  // 只把 /api 或 /api/ 开头的路径视为完整地址；/api-keys 这类前端路由仍需加 /api 前缀
+  const isAbsoluteApi = path === '/api' || path.startsWith('/api/');
+  const url = isAbsoluteApi ? path : `/api${path.startsWith('/') ? '' : '/'}${path}`;
   if (!query) return url;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {

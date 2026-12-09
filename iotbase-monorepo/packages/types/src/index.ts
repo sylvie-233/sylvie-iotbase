@@ -14,3 +14,4 @@ export * from './alarm.js';
 export * from './dashboard.js';
 export * from './report.js';
 export * from './webhook.js';
+export * from './api-key.js';

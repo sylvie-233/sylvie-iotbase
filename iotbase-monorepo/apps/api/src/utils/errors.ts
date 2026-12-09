@@ -29,3 +29,7 @@ export function notFound(message = '资源不存在'): AppError {
 export function conflict(message: string): AppError {
   return new AppError(message, 409, 4090);
 }
+
+export function tooManyRequests(message = '请求过于频繁'): AppError {
+  return new AppError(message, 429, 4290);
+}

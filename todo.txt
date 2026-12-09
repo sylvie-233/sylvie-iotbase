@@ -55,7 +55,8 @@
 - [x] Webhook 管理：独立 Webhook 配置、签名、重试策略与调用日志
   - `/webhooks` + `/api/webhooks/*`；订阅设备上下线 / 事件 / 属性 / 告警 / 指令回执 / OTA 进度，HMAC-SHA256 签名、5s 超时、3 次尝试，投递记录可筛选查看。
 - [x] 资源 / 部件库（见用户提出第 1 项）
-- [ ] 开放 API 增强：API Key、调用配额、Webhook 事件订阅
+- [x] 开放 API 增强：API Key、调用配额、Webhook 事件订阅
+  - `sys_api_key` + `/api-keys`；`iotb_ak_` Key 支持范围权限、每分钟 / 每日配额、有效期与撤销；`Authorization: Bearer` / `X-API-Key` 认证；Webhook 事件订阅见独立模块。
 
 ## P1 · 数字孪生
 

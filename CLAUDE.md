@@ -109,6 +109,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 权限点为 `域:动作` 字符串（见 `packages/types/src/permissions.ts`），路由用 `requirePermission(...codes)` 保护；超级管理员绕过校验。
 - 所有非 GET 请求经 `auditMiddleware` 写入 `sys_audit_log`（敏感字段脱敏），登录成功 / 失败由 AuthService 单独记录。
 - 登录接口按 IP + 用户名限流（10 次 / 5 分钟）。
+- 开放 API Key：`sys_api_key` 存 SHA-256 哈希、范围权限、每分钟 / 每日配额与有效期；`authenticate` 识别 `Authorization: Bearer iotb_ak_...` 或 `X-API-Key`，构造 `permissions = scopes` 的合成用户（`id=0`，`username=apikey:<name>`），超出配额返回 429；明文仅创建时返回，撤销立即失效。控制台 `/api-keys`，权限 `apikey:view/manage`。
 - 权限点种子在 `scripts/init/01-auth.sql`，新增模块时同步追加权限点并授予 admin 角色（`INSERT IGNORE ... WHERE r.code='admin'`）。
 
 ## 产品与物模型

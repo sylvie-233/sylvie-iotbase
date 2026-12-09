@@ -182,6 +182,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 消息指标由 `metrics.service` 写入 Redis 三级桶：日（`metrics:msg:day:*`）、小时（`metrics:msg:hour:*`，26h）、分钟（`metrics:msg:min:*`，180s）；`REDIS_ENABLED=false` 时退化为进程内存。
 - 系统参数 `sys_config`（键值 JSON）：类型化定义在 `apps/api/src/config/settings.ts`（分组 / 类型 / 默认值 / 校验）；`configService.list()` 合并注册表与数据库行（缺失时返回默认值），`GET/PUT /api/system/configs`，权限点 `system:manage`。设置页按类型渲染开关 / 下拉 / 数字 / 文本 / JSON，并支持恢复默认。
 - 品牌与功能开关通过公开接口 `GET /api/system/branding`（加入 auth 的 `PUBLIC_PATHS`）提供给登录页、侧栏与文档标题；控制台 `useBranding()` 每 60 秒刷新。`feature.emulator_enabled` 控制模拟器入口，`telemetry.default_range` 控制全局时序页默认区间。
+- 运营报表 `GET /api/reports/operation`（权限 `report:view`）：按 `startTime/endTime/productId` 汇总当前设备状态、区间活跃设备（TDengine 中上报过遥测且当前仍存在的设备）、每日遥测 / 事件消息、区间新增告警、级别分布、Top 5 告警设备、30 分钟确认率与平均确认 / 清除耗时；`GET /api/reports/export` 导出同一份 CSV。控制台 `/reports` 支持近 7/30 天、本月、上月与自定义范围（≤366 天）。
 - OpenAPI 文档 `/api/docs`（Scalar），JSON `/api/openapi.json`；新增路由后无需额外维护文档。外部系统通过 `/api/auth/login` 获取 JWT 调用开放接口。
 
 ## 设备模拟器（apps/emulator）
@@ -243,7 +244,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 - 全局快捷键：`Ctrl/⌘ + K` 打开命令面板（`CommandPalette`：页面跳转、API 文档、模拟器入口），`Ctrl/⌘ + B` 折叠侧栏；折叠状态存 `localStorage: iotbase_sidebar_collapsed`。
 - 窄屏（<lg）侧栏为抽屉：顶栏汉堡打开、遮罩/Esc 关闭、路由变化自动关闭；侧栏折叠仅作用于 `lg` 及以上。
-- 列表深链：`/devices?status=online`、`/alarms?status=active&level=...` 初始化筛选；大盘 KPI 已接入；产品 / 设备 / 用户列表的筛选与页码同样由 URL 驱动。
+- 列表深链：`/devices?status=online`、`/alarms?status=active&level=...` 初始化筛选；大盘 KPI 已接入；产品 / 设备 / 用户列表的筛选与页码同样由 URL 驱动；`/reports?range=7d|30d|month|lastMonth|custom&start=&end=&productId=` 还原报表范围。
 - 历史遥测导入入口在 `/telemetry` 头部，需 `telemetry:import`；CSV 表头 `deviceId, identifier, ts, value`，前端先预览再调用 `POST /api/telemetry/import`。
 - `Modal` 统一焦点管理：打开时聚焦首个输入或 `[data-autofocus]`，Tab 循环、Esc 关闭、关闭后恢复焦点；危险确认弹窗默认聚焦「取消」。
 - 401 由 `lib/api.ts` 清除 Token 并派发 `iotbase:unauthorized`，`AuthProvider` 统一登出，`ProtectedRoute` 跳转登录并记录来源路径。

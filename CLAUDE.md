@@ -140,6 +140,7 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 - 上行处理在 `mqtt/ingest.ts`：属性上报写 TDengine + 合并影子 reported + 维护在线状态 / 最后活跃 / 消息计数；物模型已定义属性时未知标识符会被丢弃（仅记录日志与刷新最后活跃）；事件上报写 `device_event`；服务应答与属性设置应答通过 `events` 总线上抛（M5 命令模块订阅）。下行发布用 `publishDownlink()`，要求 API 的 MQTT 连接在线。
 - MQTT 客户端（`packages/mqtt` 与模拟器）开启 `reconnectOnConnackError`：EMQX 认证资源启动期短暂 down、返回 Not authorized 时仍会按 `reconnectPeriod` 重试并自动恢复。
 - 设备事件历史：`GET /api/devices/{id}/events`（`range=1h|24h|7d|30d` 或 start/end，分页）查询 TDengine `device_event`；遥测历史 `GET /api/devices/{id}/telemetry` 返回最近窗口并升序，`GET /api/devices/{id}/telemetry/export` 导出原始 CSV（最多 5000 条）。
+- 历史遥测导入：`POST /api/telemetry/import`（multipart CSV，权限 `telemetry:import`，单次 20000 行 / 10MB）逐行校验设备、物模型属性、时间与值类型；`preserveTimestamp` 直接写 TDengine，不做 ±7 天时钟修正；不触发规则、不更新在线状态 / 影子，重复（设备 + 属性 + 时间）以后者覆盖。控制台 `/telemetry` 头部「导入历史数据」复用该接口。
 - TDengine 结构：库 `TDENGINE_DB`（默认 iotbase），超级表 `telemetry(ts, val, str_value)` 与 `device_event(ts, payload)`；`value` 是保留字，数值列统一叫 `val`。子表命名 `t_{deviceId}_{identifier}` / `e_{deviceId}_{eventId}`（经 safeIdentifier 清洗）。
 - 时序 SQL 全部经纯函数构建（`buildSchemaStatements` / `buildTelemetryInsertStatements` / `buildEventInsertStatement` / `buildSeriesSql`），便于单测与真实 TDengine 校验；修改列名时同步查询映射。
 - 设备模拟器：`apps/api/scripts/simulate-device.mjs <productKey> <deviceId> <secret> [broker]`，上报属性并响应 property/set、service call。
@@ -242,7 +243,8 @@ pnpm dev                      # api:3000 · console:3001 · emulator:3002
 
 - 全局快捷键：`Ctrl/⌘ + K` 打开命令面板（`CommandPalette`：页面跳转、API 文档、模拟器入口），`Ctrl/⌘ + B` 折叠侧栏；折叠状态存 `localStorage: iotbase_sidebar_collapsed`。
 - 窄屏（<lg）侧栏为抽屉：顶栏汉堡打开、遮罩/Esc 关闭、路由变化自动关闭；侧栏折叠仅作用于 `lg` 及以上。
-- 列表深链：`/devices?status=online`、`/alarms?status=active&level=...` 初始化筛选；大盘 KPI 已接入。
+- 列表深链：`/devices?status=online`、`/alarms?status=active&level=...` 初始化筛选；大盘 KPI 已接入；产品 / 设备 / 用户列表的筛选与页码同样由 URL 驱动。
+- 历史遥测导入入口在 `/telemetry` 头部，需 `telemetry:import`；CSV 表头 `deviceId, identifier, ts, value`，前端先预览再调用 `POST /api/telemetry/import`。
 - `Modal` 统一焦点管理：打开时聚焦首个输入或 `[data-autofocus]`，Tab 循环、Esc 关闭、关闭后恢复焦点；危险确认弹窗默认聚焦「取消」。
 - 401 由 `lib/api.ts` 清除 Token 并派发 `iotbase:unauthorized`，`AuthProvider` 统一登出，`ProtectedRoute` 跳转登录并记录来源路径。
 - 侧栏与命令面板按权限点过滤；`routePermission()` 定义路由所需权限，`AppLayout` 对无权限 URL 渲染统一 403 页。设备详情使用 `?tab=overview|telemetry|events|commands|shadow|info` 深链。
